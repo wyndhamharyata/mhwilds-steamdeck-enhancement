@@ -18,6 +18,8 @@ local STOCK_GRASS_DENSITY = 0.8
 local FOG_START_DISTANCE = 30.0
 local FOG_DENSITY = 0.65
 local CLOUD_STEPS_WHILE_TURNING = 32
+local SKY_CLOUD_QUALITY_OPTION = 243
+local SKY_CLOUD_QUALITY_SIMPLIFIED = 5
 local SHADOW_RESOLUTION = 218
 local EFFECT_DENSITY = 0.465
 local RESTORE_DELAY = 0.15
@@ -179,10 +181,24 @@ local function scanFog(scene)
   state.fog:call("set_Density", FOG_DENSITY)
 end
 
+local optionMethods = {}
+for _, method in ipairs(sdk.find_type_definition("app.OptionUtil"):get_methods()) do
+  optionMethods[method:get_name() .. method:get_num_params()] = method
+end
+
+-- The profile save restores the menu's cloud quality at load, so config.ini alone cannot keep it.
+local function applySimplifiedClouds()
+  if optionMethods.getOptionValue1:call(nil, SKY_CLOUD_QUALITY_OPTION) == SKY_CLOUD_QUALITY_SIMPLIFIED then return end
+
+  optionMethods.setOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+  optionMethods.applyOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+end
+
 local function scanClouds(scene)
   local clouds = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Cloudscape2"))
   if not clouds or clouds:get_size() == 0 then return end
 
+  applySimplifiedClouds()
   state.cloud = clouds:get_element(0)
   state.cloudSteps = state.cloud:call("get_CloudRaymarchNum")
   state.cloudTurning = false
@@ -429,6 +445,7 @@ local function refreshFog(seconds)
 
   state.fog:call("set_StartDistance", FOG_START_DISTANCE)
   state.fog:call("set_Density", FOG_DENSITY)
+  applySimplifiedClouds()
   state.nextFog = seconds + 5
 end
 
