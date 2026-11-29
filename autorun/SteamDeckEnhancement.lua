@@ -24,7 +24,6 @@ local SHADOW_RESOLUTION = 218
 local EFFECT_DENSITY = 0.465
 local RESTORE_DELAY = 0.15
 local FAR_DISTANCE = 100
-local FAR_PASS_DISTANCE = 150.0
 local FAR_UPDATE_EVERY = 8
 
 -- REFramework blocks io.open on DLLs, so a failed open means the DLL is loaded.
@@ -53,8 +52,6 @@ local state = {
   meshIndex = 1,
   sdfIndex = 1,
   grassIndex = 1,
-  farPassIndex = 1,
-  farPassDirty = false,
   dirty = false,
   sdfDirty = false,
   grassDirty = false,
@@ -74,10 +71,6 @@ local enabledFoliagePasses = {
   DrawVoxelize = false,
   DrawEnvmap = false,
 }
-
--- Structures and props far away keep drawing but skip the passes that made turning stutter.
-local farPasses = { "DrawShadowCast", "DrawEnvmap", "DrawSignedDistanceField" }
-local farPassPrefixes = { sm = true, Gm = true, Sh = true, _G = true, Pr = true, Ac = true }
 
 local postFx = { ready = false }
 
@@ -297,48 +290,16 @@ local function scanMeshes(scene)
   end
 end
 
-local function scanFarPassMeshes(scene)
-  local meshes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Mesh"))
-  if not meshes then return end
-
-  for i = 0, meshes:get_size() - 1 do
-    local component = meshes:get_element(i)
-    local gameObject = component:call("get_GameObject")
-    local name = gameObject and gameObject:call("get_Name") or ""
-
-    if farPassPrefixes[name:sub(1, 2)] and not isPlayer(gameObject) then
-      local bounds = component:call("get_WorldAABB")
-      local entry = {
-        component = component,
-        x = (bounds.minpos.x + bounds.maxpos.x) / 2,
-        y = (bounds.minpos.y + bounds.maxpos.y) / 2,
-        z = (bounds.minpos.z + bounds.maxpos.z) / 2,
-        original = {},
-        far = false,
-      }
-      for _, pass in ipairs(farPasses) do entry.original[pass] = component:call("get_" .. pass) end
-      state.farPassMeshes[#state.farPassMeshes + 1] = entry
-    end
-  end
-end
-
 local function finishScan()
   state.needsScan = false
   state.dirty, state.sdfDirty, state.grassDirty = true, true, true
   state.meshIndex, state.sdfIndex, state.grassIndex = 1, 1, 1
-  state.farPassDirty, state.farPassIndex = true, 1
   state.lastCamera, state.nextFog = nil, now() + 5
 end
 
 local function scanScene()
-  -- Meshes that survive a scene load would otherwise record the lowered passes as their originals.
-  for _, mesh in ipairs(state.farPassMeshes or {}) do
-    pcall(function()
-      for pass, original in pairs(mesh.original) do mesh.component:call("set_" .. pass, original) end
-    end)
-  end
   state.cloud, state.cloudSteps, state.fog = nil, nil, nil
-  state.foliage, state.grass, state.meshes, state.farPassMeshes = {}, {}, {}, {}
+  state.foliage, state.grass, state.meshes = {}, {}, {}
 
   local scene = currentScene()
   if scene then
@@ -346,7 +307,6 @@ local function scanScene()
     scanClouds(scene)
     scanFoliage(scene)
     scanMeshes(scene)
-    scanFarPassMeshes(scene)
   end
 
   finishScan()
@@ -415,25 +375,6 @@ local function updateGrass(cameraPosition)
   state.grassIndex = last + 1
 end
 
-local function updateFarPasses(cameraPosition)
-  if not state.farPassDirty then return end
-
-  local last = math.min(state.farPassIndex + 95, #state.farPassMeshes)
-  for index = state.farPassIndex, last do
-    local mesh = state.farPassMeshes[index]
-    local far = isHidden(mesh, cameraPosition, FAR_PASS_DISTANCE, 10, "far")
-    if far ~= mesh.far then
-      mesh.far = far
-      for pass, original in pairs(mesh.original) do
-        mesh.component:call("set_" .. pass, original and not far)
-      end
-    end
-  end
-
-  state.farPassDirty = last ~= #state.farPassMeshes
-  state.farPassIndex = last + 1
-end
-
 local function restoreScene()
   if state.cloud then state.cloud:call("set_CloudRaymarchNum", state.cloudSteps) end
   if state.fog then
@@ -451,10 +392,6 @@ local function restoreScene()
   for _, mesh in ipairs(state.meshes or {}) do
     mesh.component:call("set_DrawDefault", mesh.draw)
     mesh.hidden, mesh.culled = false, false
-  end
-  for _, mesh in ipairs(state.farPassMeshes or {}) do
-    for pass, original in pairs(mesh.original) do mesh.component:call("set_" .. pass, original) end
-    mesh.far = false
   end
 
   state.cloudTurning = false
@@ -487,7 +424,7 @@ end
 
 local function allChunksUpdated()
   return state.meshIndex > #state.meshes and state.sdfIndex > #state.foliage
-    and state.grassIndex > #state.grass and state.farPassIndex > #state.farPassMeshes
+    and state.grassIndex > #state.grass
 end
 
 local function markCameraMoved(position)
@@ -500,7 +437,6 @@ local function markCameraMoved(position)
 
   state.dirty, state.sdfDirty, state.grassDirty = true, true, true
   state.meshIndex, state.sdfIndex, state.grassIndex = 1, 1, 1
-  state.farPassDirty, state.farPassIndex = true, 1
   state.lastCamera = { x = position.x, y = position.y, z = position.z }
 end
 
@@ -534,7 +470,6 @@ re.on_application_entry("WaitForVblank", function()
   updateMeshes(position)
   updateFoliageSdf(position)
   updateGrass(position)
-  updateFarPasses(position)
 
   refreshFog(seconds)
 end)
