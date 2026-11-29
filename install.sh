@@ -332,7 +332,10 @@ install_measured_config() {
   log "Installing measured configuration"
   backup_if_present "$GAME_DIR/config.ini"
   backup_if_present "$GAME_DIR/OptiScaler.ini"
+  [ -e "$GAME_DIR/config.ini" ] && chmod u+w "$GAME_DIR/config.ini"
   cp -f "$ROOT/config/config.ini" "$GAME_DIR/config.ini"
+  # The game rewrites config.ini on exit from the settings in the synced profile save.
+  chmod a-w "$GAME_DIR/config.ini"
   cp -f "$ROOT/config/OptiScaler.ini" "$GAME_DIR/OptiScaler.ini"
 
   backup_if_present "$DATA/SteamDeckEnhancement.json"
