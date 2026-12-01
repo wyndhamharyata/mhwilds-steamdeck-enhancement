@@ -56,33 +56,24 @@ parse_arguments() {
 
 find_game_directory() {
   if [ -n "${MHWILDS_DIR:-}" ] || [ -f "$GAME_DIR/MonsterHunterWilds.exe" ]; then
+
     return
   fi
 
-  local vdf_file libraries library_path candidate
-  for vdf_file in "$HOME/.steam/steam/config/libraryfolders.vdf" "$HOME/.local/share/Steam/config/libraryfolders.vdf"; do
-    [ -f "$vdf_file" ] || continue
-    libraries="$(python3 - "$vdf_file" <<'PY'
-import re, sys
-text = open(sys.argv[1], errors="surrogateescape").read()
-for match in re.finditer(r'"path"\s+"([^"]+)"', text):
-    print(match.group(1))
-PY
-)"
-    while IFS= read -r library_path; do
-      [ -n "$library_path" ] || continue
-      candidate="$library_path/steamapps/common/MonsterHunterWilds/MonsterHunterWilds.exe"
-      if [ -f "$candidate" ]; then
-        GAME_DIR="$(dirname "$candidate")"
-        return
-      fi
-    done <<< "$libraries"
-  done
+  local candidate
+  candidate="$(python3 "$ROOT/find-game-dir.py" "$HOME")"
+  if [ -n "$candidate" ]; then
+    GAME_DIR="$candidate"
 
-  for candidate in /run/media/"$USER"/*/steamapps/common/MonsterHunterWilds \
-                   /run/media/"$USER"/*/*/steamapps/common/MonsterHunterWilds; do
+    return
+  fi
+
+  for candidate in /run/media/*/steamapps/common/MonsterHunterWilds \
+                   /run/media/*/*/steamapps/common/MonsterHunterWilds \
+                   /run/media/*/*/*/steamapps/common/MonsterHunterWilds; do
     if [ -f "$candidate/MonsterHunterWilds.exe" ]; then
       GAME_DIR="$candidate"
+
       return
     fi
   done
@@ -139,7 +130,7 @@ find_release_asset_url() {
     release_json="$(curl -fsSL "https://api.github.com/repos/${repository}/releases/tags/${release_tag}")"
   fi
 
-  download_url="$(printf '%s' "$release_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["browser_download_url"] for a in d["assets"] if a["name"]==sys.argv[1]), ""))' "$asset_name")"
+  download_url="$(printf '%s' "$release_json" | python3 "$ROOT/release-asset-url.py" "$asset_name")"
   [ -n "$download_url" ] || die "Could not find release asset $asset_name in $repository"
 
   printf '%s' "$download_url"
@@ -191,6 +182,8 @@ install_nexus_culler() {
     read -r MORE_GRAPHICS_ZIP < /dev/tty || true
   fi
 
+  MORE_GRAPHICS_ZIP="$(python3 "$ROOT/clean-dropped-path.py" "$MORE_GRAPHICS_ZIP")"
+
   if [ -z "$MORE_GRAPHICS_ZIP" ]; then
 
     return
@@ -210,29 +203,7 @@ install_nexus_culler() {
 
   cp -f "$culling_dll" "$PLUGINS/object_culling.dll"
   cp -f "$graphics_lua" "$AUTORUN/More graphics options.lua"
-  python3 - "$DATA/detail_config.json" "$DATA/culling_plugin_config.txt" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-settings = json.loads(path.read_text()) if path.exists() else {}
-settings.update({
-    "culling_amount": 7,
-    "mesh_lod_bias": 1,
-    "speedtree_lod_bias": 3,
-    "speedtree_min_lod": 5,
-    "texture_sampler_bias": 1.016,
-    "object_culling_ratio": 24,
-    "disable_shadows": False,
-    "shadow_quality": 218,
-    "shadow_filter": True,
-    "ambient_lighting_quality": 7,
-    "effect_density": 0.465,
-    "weapon_effects": True,
-    "disable_footprints": True,
-    "disable_all_particles": False,
-})
-path.write_text(json.dumps(settings, indent=4) + "\n")
-pathlib.Path(sys.argv[2]).write_text("7\n")
-PY
+  python3 "$ROOT/more-graphics-config.py" "$DATA/detail_config.json" "$DATA/culling_plugin_config.txt"
 }
 
 install_reframework() {
@@ -349,25 +320,7 @@ link_cyboman_paths() {
     return
   fi
 
-  python3 - "$FSR_DIR" "$GAME_DIR/OptiScaler.ini" <<'PY'
-import pathlib, sys
-folder = pathlib.Path(sys.argv[1])
-ini = pathlib.Path(sys.argv[2])
-text = ini.read_text(errors="surrogateescape")
-for key, name in (("FfxDx12Path", "amd_fidelityfx_dx12.dll"),
-                  ("FfxDx12SRPath", "amd_fidelityfx_upscaler_dx12.dll"),
-                  ("FfxDx12FGPath", "amd_fidelityfx_framegeneration_dx12.dll")):
-    path = folder / name
-    if path.exists():
-        windows = "Z:" + str(path).replace("/", "\\")
-        lines = []
-        for line in text.splitlines(keepends=True):
-            if line.startswith(key + " = "):
-                line = f"{key} = {windows}\n"
-            lines.append(line)
-        text = "".join(lines)
-ini.write_text(text, errors="surrogateescape")
-PY
+  python3 "$ROOT/link-cyboman-paths.py" "$FSR_DIR" "$GAME_DIR/OptiScaler.ini"
   log "Linked cyboman FSR 4.1.2 Lite Lossy files"
 }
 
@@ -379,8 +332,32 @@ report_lsfg() {
   fi
 }
 
+is_steam_running() {
+  pgrep -x steam >/dev/null 2>&1
+}
+
+# Steam writes localconfig.vdf from memory when it exits, so an edit made while it runs is lost.
+stop_steam() {
+  if ! is_steam_running; then
+
+    return
+  fi
+
+  log "Closing Steam so the launch option sticks"
+  steam -shutdown >/dev/null 2>&1 || true
+
+  local wait_seconds
+  for wait_seconds in $(seq 1 30); do
+    is_steam_running || return 0
+    sleep 1
+  done
+
+  die "Steam did not close. Exit Steam and run the installer again."
+}
+
 patch_launch_options() {
   printf '%s\n' "$LAUNCH" > "$STATE/launch-options.txt"
+  stop_steam
 
   local was_launch_option_patched=0 vdf_file
 
@@ -399,8 +376,8 @@ patch_launch_options() {
 
 main() {
   parse_arguments "$@"
-  find_game_directory
   fetch_packaged_files
+  find_game_directory
   check_requirements
   setup_directories
 
@@ -419,8 +396,7 @@ main() {
   report_lsfg
   patch_launch_options
 
-  log "Done. Restart Steam once so it reads the launch options."
-  log "Start the game, then press Reset Scripts in REFramework."
+  log "Done. Return to Game Mode and launch the game."
 }
 
 main "$@"

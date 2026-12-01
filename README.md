@@ -2,7 +2,9 @@
 
 All-in-One solution for best experience with Monster Hunter Wilds on Steam Deck. It is not only for the sake of frame rate, but also the best visual while targeting stable 30 FPS. 
 
-[![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y)
+| | |
+|---|---|
+| [![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y) | [![Monster Hunter Wilds on Steam Deck vs Lowest preset](https://img.youtube.com/vi/A4y6qX04epY/maxresdefault.jpg)](https://www.youtube.com/watch?v=A4y6qX04epY) |
 
 
 ## Install
@@ -19,11 +21,11 @@ It will download and install all of the necessary components for the mod to work
 - MAKO FG
 - cyboman FSR 4.1.2 Lite Lossy upscaler
 
-It will also update the Steam launch option automatically.
+It will also set the Steam launch option, closing Steam so the change sticks.
 
 The installer reads Steam's library folders, so it finds the game on a microSD card. If it still cannot find the game, pass the path with `--game-dir PATH`, for example `--game-dir /run/media/deck/CARD/steamapps/common/MonsterHunterWilds`.
 
-Restart Steam once so it reads the launch option. Launch the game and press **Reset Scripts** in REFramework.
+When it says done, return to Game Mode and launch the game.
 
 ## Strongly recommended: Nexus object culling
 
