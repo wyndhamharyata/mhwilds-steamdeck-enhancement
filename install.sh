@@ -199,7 +199,9 @@ install_nexus_culler() {
   culling_dll="$(find "$STATE/more-graphics" -path '*/reframework/plugins/object_culling.dll' -print -quit)"
   graphics_lua="$(find "$STATE/more-graphics" -path '*/reframework/autorun/More graphics options.lua' -print -quit)"
 
-  [ -n "$culling_dll" ] && [ -n "$graphics_lua" ] || die "ZIP must contain reframework/plugins/object_culling.dll and reframework/autorun/More graphics options.lua"
+  if [ -z "$culling_dll" ] || [ -z "$graphics_lua" ]; then
+    die "ZIP must contain reframework/plugins/object_culling.dll and reframework/autorun/More graphics options.lua"
+  fi
 
   cp -f "$culling_dll" "$PLUGINS/object_culling.dll"
   cp -f "$graphics_lua" "$AUTORUN/More graphics options.lua"

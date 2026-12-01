@@ -17,14 +17,15 @@ def list_steam_roots(home):
 
 
 def list_libraries(home):
-    libraries = list_steam_roots(home)
+    roots = list_steam_roots(home)
+    libraries = list(roots)
 
-    for root in list_steam_roots(home):
-        for vdf_file in (root / "config/libraryfolders.vdf", root / "steamapps/libraryfolders.vdf"):
-            if not vdf_file.is_file():
+    for root in roots:
+        for library_file in (root / "config/libraryfolders.vdf", root / "steamapps/libraryfolders.vdf"):
+            if not library_file.is_file():
                 continue
 
-            text = vdf_file.read_text(errors="replace")
+            text = library_file.read_text(errors="replace")
             libraries += [pathlib.Path(path) for path in re.findall(r'"path"\s+"([^"]+)"', text)]
 
     return libraries

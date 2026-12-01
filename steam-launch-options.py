@@ -40,14 +40,15 @@ def patch(path, value):
     changed = 0
     for index, line in enumerate(lines):
         stripped = line.strip()
-        if pending_app:
-            if stripped.startswith("{"):
-                app_depth = depth + 1
-                pending_app = False
-                depth += brace_delta(line)
-                continue
-            if stripped:
-                pending_app = False
+        if pending_app and stripped.startswith("{"):
+            app_depth = depth + 1
+            pending_app = False
+            depth += brace_delta(line)
+
+            continue
+
+        if pending_app and stripped:
+            pending_app = False
         match = KEY.match(line)
         if app_depth is not None and depth == app_depth and match and match.group(1) == "LastPlayed":
             is_game_block = True
@@ -64,14 +65,15 @@ def patch(path, value):
             lines[index] = f'{indent}"LaunchOptions"\t\t"{escaped}"\n'
             changed += 1
         depth += brace_delta(line)
-        if app_depth is not None and depth < app_depth:
-            # The app block closed without the key: a game never given launch options has none.
-            # Only the per-game block under "apps" holds LastPlayed, so other 2246340 blocks are skipped.
-            if not changed and is_game_block:
-                indent = line[: len(line) - len(line.lstrip())] + "\t"
-                lines[index] = f'{indent}"LaunchOptions"\t\t"{escaped}"\n' + line
-                changed += 1
-            app_depth = None
+        if app_depth is None or depth >= app_depth:
+            continue
+
+        # A game never given launch options has none, and only its app block holds LastPlayed.
+        if not changed and is_game_block:
+            indent = line[: len(line) - len(line.lstrip())] + "\t"
+            lines[index] = f'{indent}"LaunchOptions"\t\t"{escaped}"\n' + line
+            changed += 1
+        app_depth = None
     if not changed:
         return False
     path.write_text("".join(lines), errors="surrogateescape")
