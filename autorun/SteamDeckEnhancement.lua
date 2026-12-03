@@ -5,6 +5,9 @@ local settings = json.load_file("SteamDeckEnhancement.json") or {}
 if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
+if settings.SpeedTreeBias == nil then settings.SpeedTreeBias = 2 end
+if settings.PredictiveFoliageLod == nil then settings.PredictiveFoliageLod = true end
+if settings.FoliageDensity == nil then settings.FoliageDensity = 0.4 end
 
 local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
@@ -13,7 +16,6 @@ end
 local DRAW_DISTANCE = 150.0
 local FOLIAGE_SDF_DISTANCE = 60.0
 local GRASS_CELL_DISTANCE = 100.0
-local GRASS_DENSITY = 0.5
 local STOCK_GRASS_DENSITY = 0.8
 local FOG_START_DISTANCE = 30.0
 local FOG_DENSITY = 0.65
@@ -25,6 +27,17 @@ local EFFECT_DENSITY = 0.465
 local RESTORE_DELAY = 0.15
 local FAR_DISTANCE = 100
 local FAR_UPDATE_EVERY = 8
+local SPEEDTREE_BIAS_TURNING = 3
+local TURN_SPEED_COARSE = 60
+local TURN_SPEED_EXTREME = 100
+local MOVE_SPEED_EXTREME = 8
+local SETTLE_LOOKAHEAD_SECONDS = 0.3
+local TURN_SPEED_SETTLED = 30
+local COARSE_FRAMES = 2
+local FINE_HOLD_SECONDS = 0.2
+local BIAS_STEP_SECONDS = 0.2
+local MOVE_SPEED_COARSE = 4
+local LOG_ROW_LIMIT = 600
 
 -- REFramework blocks io.open on DLLs, so a failed open means the DLL is loaded.
 local ok, dll = pcall(io.open, "reframework/plugins/object_culling.dll", "rb")
@@ -43,6 +56,16 @@ local function currentScene()
   return sdk.call_native_func(sceneManager, sceneManagerType, "get_CurrentScene()")
 end
 
+local cachedSpeedTree, cachedSpeedTreeType
+local function speedTreeAccess()
+  if not cachedSpeedTree or not cachedSpeedTreeType then
+    cachedSpeedTree = sdk.get_native_singleton("via.speedtree.SpeedTreeMasterInstance")
+    cachedSpeedTreeType = sdk.find_type_definition("via.speedtree.SpeedTreeMasterInstance")
+  end
+
+  return cachedSpeedTree, cachedSpeedTreeType
+end
+
 local state = {
   needsScan = true,
   cloudTurning = false,
@@ -52,9 +75,28 @@ local state = {
   meshIndex = 1,
   sdfIndex = 1,
   grassIndex = 1,
+  moveSpeed = 0,
+  previousTurnSpeed = 0,
+  previousMoveSpeed = 0,
+  turnAcceleration = 0,
+  moveAcceleration = 0,
+  lastPosition = nil,
+  lastPositionTime = 0,
   dirty = false,
   sdfDirty = false,
   grassDirty = false,
+  rotation = nil,
+  turnSpeed = 0,
+  isCut = false,
+  frameMs = 0,
+  lastFrame = 0,
+  fastFrames = 0,
+  slowSince = 0,
+  speedTreeBias = -1,
+  nextBiasStep = 0,
+  nextLog = 0,
+  switched = false,
+  logRows = {},
 }
 
 local foliageFlags = {
@@ -66,11 +108,45 @@ local foliageFlags = {
 }
 local enabledFoliagePasses = {
   DrawShadowCast = true,
-  DrawFarCascadeShadowCast = false,
+  DrawFarCascadeShadowCast = true,
   DrawSignedDistanceField = true,
   DrawVoxelize = false,
   DrawEnvmap = false,
 }
+
+local function setSpeedTreeBias(bias, force)
+  if not force and bias == state.speedTreeBias then return end
+
+  local speedTree, speedTreeType = speedTreeAccess()
+  if not speedTree or not speedTreeType then return end
+
+  sdk.call_native_func(speedTree, speedTreeType, "set_LodBias", bias)
+  local changed = bias ~= state.speedTreeBias
+  state.speedTreeBias = bias
+  if changed then state.switched = true end
+end
+
+local function desiredSpeedTreeBias()
+  if state.speedTreeBias < 0 then return settings.SpeedTreeBias end
+
+  return state.speedTreeBias
+end
+
+-- More graphics options owns this global and calls it every ten seconds.
+update_SpeedTree = function() setSpeedTreeBias(desiredSpeedTreeBias(), true) end
+
+local function enforceSpeedTreeBias()
+  local speedTree, speedTreeType = speedTreeAccess()
+  if not speedTree or not speedTreeType then return end
+
+  local ok, current = pcall(function()
+    return sdk.call_native_func(speedTree, speedTreeType, "get_LodBias")
+  end)
+  local wanted = desiredSpeedTreeBias()
+  if ok and current ~= wanted then
+    sdk.call_native_func(speedTree, speedTreeType, "set_LodBias", wanted)
+  end
+end
 
 local postFx = { ready = false }
 
@@ -88,14 +164,16 @@ end
 local function applyRendererProfile()
   local meshRenderer = sdk.get_native_singleton("via.render.MeshRenderer")
   local meshRendererType = sdk.find_type_definition("via.render.MeshRenderer")
-  local speedTree = sdk.get_managed_singleton("via.speedtree.SpeedTreeMasterInstance")
+  local speedTree = sdk.get_native_singleton("via.speedtree.SpeedTreeMasterInstance")
   local speedTreeType = sdk.find_type_definition("via.speedtree.SpeedTreeMasterInstance")
   local renderer = sdk.get_native_singleton("via.render.Renderer")
   local rendererType = sdk.find_type_definition("via.render.Renderer")
 
   sdk.call_native_func(meshRenderer, meshRendererType, "set_LodBias", 1)
-  sdk.call_native_func(speedTree, speedTreeType, "set_LodBias", 3)
-  sdk.call_native_func(speedTree, speedTreeType, "set_StreamingMeshMinimumLod", 5)
+  setSpeedTreeBias(desiredSpeedTreeBias(), true)
+  if speedTree and speedTreeType then
+    sdk.call_native_func(speedTree, speedTreeType, "set_StreamingMeshMinimumLod", 5)
+  end
   sdk.call_native_func(renderer, rendererType, "set_SmallObjectCullingRatio", 24.0)
 
   local lightRenderer = sdk.get_managed_singleton("via.render.LightRenderer")
@@ -105,7 +183,10 @@ local function applyRendererProfile()
 
   local foliageManager = sdk.get_native_singleton("via.landscape.FoliageManager")
   local foliageManagerType = sdk.find_type_definition("via.landscape.FoliageManager")
-  sdk.call_native_func(foliageManager, foliageManagerType, "set_GlobalDensity", settings.ThinGrass and GRASS_DENSITY or STOCK_GRASS_DENSITY)
+  if foliageManager and foliageManagerType then
+    sdk.call_native_func(foliageManager, foliageManagerType, "set_GlobalDensity",
+      settings.ThinGrass and settings.FoliageDensity or STOCK_GRASS_DENSITY)
+  end
 
   local sampler = sdk.get_native_singleton("via.render.Sampler")
   local samplerType = sdk.find_type_definition("via.render.Sampler")
@@ -251,6 +332,7 @@ local function scanFoliage(scene)
       if settings.ThinGrass then
         component:call("set_AllowDensityCulling", true)
         component:call("set_DrawShadowCast", false)
+        component:call("set_DrawFarCascadeShadowCast", false)
       end
     end
   end
@@ -404,15 +486,156 @@ local function refreshRendererProfile(seconds)
   state.lastRenderer = seconds
 end
 
-local function didCameraRotate(rotation)
+local function updateCameraMotion(rotation, seconds)
   local previous = state.rotation
+  local frameTime = seconds - state.lastFrame
   state.rotation = rotation
-  if not previous then return false end
+  state.lastFrame = seconds
+  if not previous or frameTime <= 0 then return end
+
+  state.frameMs = frameTime * 1000
 
   local dot = math.abs(rotation.x * previous.x + rotation.y * previous.y
     + rotation.z * previous.z + rotation.w * previous.w)
+  local degrees = math.deg(2 * math.acos(math.min(1, dot)))
+  if degrees > 0.003 then state.lastMove = seconds end
+  state.lastDegrees = degrees
 
-  return 2 * math.acos(math.min(1, dot)) > 0.003
+  local instantSpeed = degrees / frameTime
+  state.isCut = degrees > 45 and instantSpeed > 1200
+  if state.isCut then
+    state.turnSpeed = 0
+    state.fastFrames = 0
+
+    return
+  end
+
+  state.turnSpeed = state.turnSpeed * 0.7 + instantSpeed * 0.3
+  local change = state.turnSpeed - state.previousTurnSpeed
+  state.turnAcceleration = state.turnAcceleration * 0.7 + change / frameTime * 0.3
+  state.previousTurnSpeed = state.turnSpeed
+end
+
+local function updateMoveSpeed(position, seconds)
+  local previous = state.lastPosition
+  local previousTime = state.lastPositionTime
+  state.lastPosition = { x = position.x, y = position.y, z = position.z }
+  state.lastPositionTime = seconds
+  if not previous or seconds <= previousTime then return end
+
+  local dx, dy, dz = position.x - previous.x, position.y - previous.y, position.z - previous.z
+  local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+  state.moveSpeed = state.moveSpeed * 0.7 + distance / (seconds - previousTime) * 0.3
+  local change = state.moveSpeed - state.previousMoveSpeed
+  state.moveAcceleration = state.moveAcceleration * 0.7 + change / (seconds - previousTime) * 0.3
+  state.previousMoveSpeed = state.moveSpeed
+end
+
+local function timeToSettle(speed, acceleration)
+  if acceleration >= -1 then return math.huge end
+
+  return speed / -acceleration
+end
+
+local function stepFiner(seconds)
+  setSpeedTreeBias(math.max(settings.SpeedTreeBias, state.speedTreeBias - 1))
+  state.nextBiasStep = seconds + BIAS_STEP_SECONDS
+end
+
+local function updatePredictiveBias(seconds)
+  if not settings.PredictiveFoliageLod then
+    setSpeedTreeBias(settings.SpeedTreeBias)
+
+    return
+  end
+
+  if state.isCut then
+    state.slowSince = 0
+
+    return
+  end
+
+  local speed = state.turnSpeed
+  local moving = state.moveSpeed > MOVE_SPEED_COARSE
+  local demanding = speed > TURN_SPEED_COARSE and moving
+    or speed > TURN_SPEED_EXTREME
+    or state.moveSpeed > MOVE_SPEED_EXTREME
+  local settleEta = math.min(
+    timeToSettle(speed, state.turnAcceleration),
+    timeToSettle(state.moveSpeed, state.moveAcceleration))
+  local predictingStop = settleEta <= SETTLE_LOOKAHEAD_SECONDS
+  local canChange = seconds >= state.nextBiasStep
+
+  if demanding then
+    state.fastFrames = state.fastFrames + 1
+  else
+    state.fastFrames = 0
+  end
+
+  if state.speedTreeBias < SPEEDTREE_BIAS_TURNING
+    and state.fastFrames >= COARSE_FRAMES and canChange then
+    setSpeedTreeBias(SPEEDTREE_BIAS_TURNING)
+    state.fastFrames = 0
+    state.slowSince = 0
+    state.nextBiasStep = seconds + BIAS_STEP_SECONDS
+
+    return
+  end
+
+  if state.speedTreeBias <= settings.SpeedTreeBias then
+    state.slowSince = 0
+
+    return
+  end
+
+  if demanding and not predictingStop then
+    state.slowSince = 0
+
+    return
+  end
+
+  if predictingStop then
+    state.slowSince = seconds - FINE_HOLD_SECONDS
+  elseif state.slowSince == 0 then
+    state.slowSince = seconds
+  end
+  if seconds - state.slowSince < FINE_HOLD_SECONDS or not canChange then return end
+  stepFiner(seconds)
+end
+
+local function readSpeedTreeBias()
+  local speedTree, speedTreeType = speedTreeAccess()
+  if not speedTree or not speedTreeType then return -1 end
+
+  local ok, bias = pcall(function()
+    return sdk.call_native_func(speedTree, speedTreeType, "get_LodBias")
+  end)
+
+  return ok and bias or -1
+end
+
+local function logBiasSample(seconds)
+  if not settings.PredictiveFoliageLod then return end
+
+  local rows = state.logRows
+  rows[#rows + 1] = {
+    time = seconds,
+    frameMs = state.frameMs,
+    moveSpeed = state.moveSpeed,
+    turnAcceleration = state.turnAcceleration,
+    moveAcceleration = state.moveAcceleration,
+    settleEta = settleEta,
+    speed = state.turnSpeed,
+    bias = state.speedTreeBias,
+    readback = readSpeedTreeBias(),
+    switched = state.switched,
+  }
+  state.switched = false
+  if #rows > LOG_ROW_LIMIT then table.remove(rows, 1) end
+  if seconds < state.nextLog then return end
+
+  json.dump_file("foliage_lod_log.json", rows)
+  state.nextLog = seconds + 5
 end
 
 local function updateCloudSteps(turning)
@@ -462,7 +685,11 @@ re.on_application_entry("WaitForVblank", function()
 
   local transform = camera:call("get_GameObject"):call("get_Transform")
   local rotation, position = transform:call("get_Rotation"), transform:call("get_Position")
-  if didCameraRotate(rotation) then state.lastMove = seconds end
+  updateCameraMotion(rotation, seconds)
+  updateMoveSpeed(position, seconds)
+  updatePredictiveBias(seconds)
+  enforceSpeedTreeBias()
+  logBiasSample(seconds)
 
   local turning = seconds - state.lastMove < RESTORE_DELAY
   updateCloudSteps(turning)
@@ -762,6 +989,26 @@ re.on_draw_ui(function()
   if changed then
     restoreScene()
     state.needsScan, state.lastRenderer = true, 0
+    saveSettings()
+  end
+
+  changed, settings.FoliageDensity = imgui.slider_float("Foliage density", settings.FoliageDensity, 0.2, 0.8)
+  if changed then
+    state.needsScan, state.lastRenderer = true, 0
+    saveSettings()
+  end
+
+  changed, settings.SpeedTreeBias = imgui.slider_int("SpeedTree LOD bias", settings.SpeedTreeBias, 0, 3)
+  if changed then
+    state.fastFrames, state.slowSince = 0, 0
+    setSpeedTreeBias(settings.SpeedTreeBias)
+    saveSettings()
+  end
+
+  changed, settings.PredictiveFoliageLod = imgui.checkbox("Predictive foliage LOD", settings.PredictiveFoliageLod)
+  if changed then
+    state.fastFrames, state.slowSince = 0, 0
+    setSpeedTreeBias(settings.SpeedTreeBias)
     saveSettings()
   end
 

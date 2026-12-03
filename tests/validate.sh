@@ -16,6 +16,18 @@ assert '"AnimalKeepPercent": 25' in cfg
 opti = (root / 'config/OptiScaler.ini').read_text(errors='surrogateescape')
 assert 'FGInput = nofg' in opti
 assert 'FGOutput = nofg' in opti
+lua = (root / 'autorun/SteamDeckEnhancement.lua').read_text()
+assert 'setSpeedTreeBias(desiredSpeedTreeBias(), true)' in lua
+assert '"set_LodBias", 3' not in lua
+assert 'DrawFarCascadeShadowCast = true' in lua
+assert 'get_native_singleton("via.speedtree.SpeedTreeMasterInstance")' in lua
+assert 'get_managed_singleton("via.speedtree.SpeedTreeMasterInstance")' not in lua
+assert 'settings.FoliageDensity' in lua
+assert 'update_SpeedTree = function()' in lua
+assert 'enforceSpeedTreeBias()' in lua
+for name in ('TURN_SPEED_COARSE', 'TURN_SPEED_EXTREME', 'MOVE_SPEED_EXTREME', 'SETTLE_LOOKAHEAD_SECONDS', 'FINE_HOLD_SECONDS', 'BIAS_STEP_SECONDS'):
+    assert f'local {name} =' in lua
+print('foliage profile ok')
 PY
 
 python3 - "$ROOT" <<'PY'
@@ -31,6 +43,8 @@ assert 'MAKO=1 %command%' in written
 assert '"keep"' in written
 print('steam launch options ok')
 PY
+
+python3 "$ROOT/tests/test_foliage_lod.py"
 
 if command -v luac >/dev/null 2>&1; then
   luac -p "$ROOT/autorun/SteamDeckEnhancement.lua"

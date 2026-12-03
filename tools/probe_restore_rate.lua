@@ -1,0 +1,5 @@
+local m=sdk.get_native_singleton("via.render.MeshRenderer")
+local t=sdk.find_type_definition("via.render.MeshRenderer")
+sdk.call_native_func(m,t,"set_LodRate2",1.0)
+local ok,v=pcall(function() return sdk.call_native_func(m,t,"get_LodRate2") end)
+return "LodRate2="..tostring(ok and v or "?")

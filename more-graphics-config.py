@@ -8,7 +8,7 @@ CULLING_AMOUNT = 7
 MEASURED_SETTINGS = {
     "culling_amount": CULLING_AMOUNT,
     "mesh_lod_bias": 1,
-    "speedtree_lod_bias": 3,
+    "speedtree_lod_bias": 2,
     "speedtree_min_lod": 5,
     "texture_sampler_bias": 1.016,
     "object_culling_ratio": 24,

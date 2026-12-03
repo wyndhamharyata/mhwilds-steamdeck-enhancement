@@ -1,0 +1,5 @@
+local m=sdk.get_native_singleton("via.landscape.FoliageManager")
+local t=sdk.find_type_definition("via.landscape.FoliageManager")
+sdk.call_native_func(m,t,"set_TextureStreamingDistanceThreshold",200.0)
+local ok,v=pcall(function() return sdk.call_native_func(m,t,"get_TextureStreamingDistanceThreshold") end)
+return "distance="..tostring(ok and v or "?").." | "..rec(240,"ab_texdist200b")

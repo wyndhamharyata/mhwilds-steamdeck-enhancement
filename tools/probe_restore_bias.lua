@@ -1,0 +1,5 @@
+local s=sdk.get_native_singleton("via.speedtree.SpeedTreeMasterInstance")
+local t=sdk.find_type_definition("via.speedtree.SpeedTreeMasterInstance")
+sdk.call_native_func(s,t,"set_LodBias",2)
+local ok,v=pcall(function() return sdk.call_native_func(s,t,"get_LodBias") end)
+return "restored still bias="..tostring(ok and v or "err")
