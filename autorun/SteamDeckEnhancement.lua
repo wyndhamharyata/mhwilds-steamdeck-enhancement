@@ -11,7 +11,8 @@ local function saveSettings()
 end
 
 local DRAW_DISTANCE = 150.0
-local FOLIAGE_SDF_DISTANCE = 60.0
+-- Keep far foliage in the global SDF shadow. Culling it earlier leaves a bright band before near shadows start.
+local FOLIAGE_SDF_DISTANCE = 150.0
 local GRASS_CELL_DISTANCE = 100.0
 local GRASS_DENSITY = 0.5
 local STOCK_GRASS_DENSITY = 0.8
@@ -88,7 +89,7 @@ end
 local function applyRendererProfile()
   local meshRenderer = sdk.get_native_singleton("via.render.MeshRenderer")
   local meshRendererType = sdk.find_type_definition("via.render.MeshRenderer")
-  local speedTree = sdk.get_managed_singleton("via.speedtree.SpeedTreeMasterInstance")
+  local speedTree = sdk.get_native_singleton("via.speedtree.SpeedTreeMasterInstance")
   local speedTreeType = sdk.find_type_definition("via.speedtree.SpeedTreeMasterInstance")
   local renderer = sdk.get_native_singleton("via.render.Renderer")
   local rendererType = sdk.find_type_definition("via.render.Renderer")
@@ -98,7 +99,7 @@ local function applyRendererProfile()
   sdk.call_native_func(speedTree, speedTreeType, "set_StreamingMeshMinimumLod", 5)
   sdk.call_native_func(renderer, rendererType, "set_SmallObjectCullingRatio", 24.0)
 
-  local lightRenderer = sdk.get_managed_singleton("via.render.LightRenderer")
+  local lightRenderer = sdk.get_native_singleton("via.render.LightRenderer")
   local lightRendererType = sdk.find_type_definition("via.render.LightRenderer")
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", SHADOW_RESOLUTION)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowFilter", 0)
