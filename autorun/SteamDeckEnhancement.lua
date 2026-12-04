@@ -11,8 +11,6 @@ local function saveSettings()
 end
 
 local DRAW_DISTANCE = 150.0
--- Keep far foliage in the global SDF shadow. Culling it earlier leaves a bright band before near shadows start.
-local FOLIAGE_SDF_DISTANCE = 150.0
 local GRASS_CELL_DISTANCE = 100.0
 local GRASS_DENSITY = 0.5
 local STOCK_GRASS_DENSITY = 0.8
@@ -51,10 +49,8 @@ local state = {
   nextFog = 0,
   lastRenderer = 0,
   meshIndex = 1,
-  sdfIndex = 1,
   grassIndex = 1,
   dirty = false,
-  sdfDirty = false,
   grassDirty = false,
 }
 
@@ -120,6 +116,14 @@ local function applyRendererProfile()
   local scene = currentScene()
   if not scene then return end
 
+  local grounds = scene:call("findComponents(System.Type)", sdk.typeof("via.landscape.Ground"))
+  for i = 0, grounds:get_size() - 1 do
+    local ground = grounds:get_element(i)
+    -- Spread clipmap bakes and virtual texture uploads so they cannot land in one frame.
+    pcall(function() ground:call("set_MaxBakeClipmapTileCountPerFrame", 2) end)
+    pcall(function() ground:call("set_UploadePhysicalPageCapacityPerFrame", 12) end)
+  end
+
   local probes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.DynamicProbeGI"))
   for i = 0, probes:get_size() - 1 do
     local probe = probes:get_element(i)
@@ -129,6 +133,8 @@ local function applyRendererProfile()
     probe:call("set_GIPRadianceVolumeStartDistance", 0.0)
     probe:call("set_TransparentProbeRayNum", 0)
     probe:call("set_VolumeNum", 7)
+    pcall(function() probe:call("set_SceneRadianceCacheUpdateSecond", 2.0) end)
+    pcall(function() probe:call("set_TemporalAccumulationMaxFrame", 16) end)
   end
 end
 
@@ -233,7 +239,6 @@ local function scanFoliage(scene)
     local entry = {
       component = component,
       original = {},
-      sdfDisabled = false,
       draw = component:call("get_DrawDefault"),
       grassHidden = false,
     }
@@ -293,8 +298,8 @@ end
 
 local function finishScan()
   state.needsScan = false
-  state.dirty, state.sdfDirty, state.grassDirty = true, true, true
-  state.meshIndex, state.sdfIndex, state.grassIndex = 1, 1, 1
+  state.dirty, state.grassDirty = true, true
+  state.meshIndex, state.grassIndex = 1, 1
   state.lastCamera, state.nextFog = nil, now() + 5
 end
 
@@ -338,24 +343,6 @@ local function updateMeshes(cameraPosition)
 
   state.dirty = last ~= #state.meshes
   state.meshIndex = last + 1
-end
-
-local function updateFoliageSdf(cameraPosition)
-  if not state.sdfDirty then return end
-
-  local last = math.min(state.sdfIndex + 95, #state.foliage)
-  for index = state.sdfIndex, last do
-    local foliage = state.foliage[index]
-    readFoliagePosition(foliage)
-    local disabled = isHidden(foliage, cameraPosition, FOLIAGE_SDF_DISTANCE, 5, "sdfDisabled")
-    if disabled ~= foliage.sdfDisabled then
-      foliage.sdfDisabled = disabled
-      foliage.component:call("set_DrawSignedDistanceField", not disabled and foliage.original.DrawSignedDistanceField or false)
-    end
-  end
-
-  state.sdfDirty = last ~= #state.foliage
-  state.sdfIndex = last + 1
 end
 
 local function updateGrass(cameraPosition)
@@ -424,8 +411,7 @@ local function updateCloudSteps(turning)
 end
 
 local function allChunksUpdated()
-  return state.meshIndex > #state.meshes and state.sdfIndex > #state.foliage
-    and state.grassIndex > #state.grass
+  return state.meshIndex > #state.meshes and state.grassIndex > #state.grass
 end
 
 local function markCameraMoved(position)
@@ -436,8 +422,8 @@ local function markCameraMoved(position)
   -- A pass takes many frames. Restarting it on every moved frame would never reach the end of the lists.
   if previous and not allChunksUpdated() then return end
 
-  state.dirty, state.sdfDirty, state.grassDirty = true, true, true
-  state.meshIndex, state.sdfIndex, state.grassIndex = 1, 1, 1
+  state.dirty, state.grassDirty = true, true
+  state.meshIndex, state.grassIndex = 1, 1
   state.lastCamera = { x = position.x, y = position.y, z = position.z }
 end
 
@@ -469,7 +455,6 @@ re.on_application_entry("WaitForVblank", function()
   updateCloudSteps(turning)
   markCameraMoved(position)
   updateMeshes(position)
-  updateFoliageSdf(position)
   updateGrass(position)
 
   refreshFog(seconds)
