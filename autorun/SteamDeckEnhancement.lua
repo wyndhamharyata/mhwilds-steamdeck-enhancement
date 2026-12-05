@@ -1,10 +1,18 @@
 -- Steam Deck Enhancement for Monster Hunter Wilds.
--- Rendering profile measured on Steam Deck. Only wildlife density is user-configurable.
+-- Rendering profile measured on Steam Deck.
 
 local settings = json.load_file("SteamDeckEnhancement.json") or {}
 if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
+if settings.DynamicResolution == nil then settings.DynamicResolution = true end
+if settings.ResolutionLog == nil then settings.ResolutionLog = true end
+if settings.DynamicResolutionDropCooldownSeconds == nil then settings.DynamicResolutionDropCooldownSeconds = 2.5 end
+if settings.SlowFrameMilliseconds == nil then settings.SlowFrameMilliseconds = 34.0 end
+if settings.FastFrameMilliseconds == nil then settings.FastFrameMilliseconds = 33.0 end
+if settings.DynamicResolutionFloor == nil then settings.DynamicResolutionFloor = "ultraPerformance" end
+if settings.DynamicResolutionCeiling == nil then settings.DynamicResolutionCeiling = "maxQuality" end
+if settings.DynamicResolutionClimbCooldownSeconds == nil then settings.DynamicResolutionClimbCooldownSeconds = 5.0 end
 
 local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
@@ -22,6 +30,7 @@ local SKY_CLOUD_QUALITY_SIMPLIFIED = 5
 local SHADOW_RESOLUTION = 218
 local EFFECT_DENSITY = 0.465
 local RESTORE_DELAY = 0.15
+local TURN_RADIANS = 0.003
 local FAR_DISTANCE = 100
 local FAR_UPDATE_EVERY = 8
 
@@ -53,6 +62,447 @@ local state = {
   dirty = false,
   grassDirty = false,
 }
+
+-- Upscaling quality values are the game's own, ordered from lightest to heaviest render scale.
+local UPSCALING_LEVELS = { 4, 1, 2, 3, 5, 6 }
+local UPSCALING_LEVEL_BY_NAME = {
+  ultraPerformance = 4,
+  maxPerformance = 1,
+  balanced = 2,
+  maxQuality = 3,
+  ultraQuality = 5,
+  dlaa = 6,
+}
+local UPSCALING_WINDOW_FRAMES = 24
+local UPSCALING_MINIMUM_QUIET_FRAMES = 12
+local UPSCALING_CHECK_SECONDS = 0.4
+local UPSCALING_DROP_CHECKS = 2
+local UPSCALING_CLIMB_CHECKS = 5
+local UPSCALING_TURN_VETO_RADIANS = 0.03
+local UPSCALING_CALM_SECONDS = 0.6
+local UPSCALING_CLIMB_BAR_MILLISECONDS = 31.0
+local UPSCALING_ULTRA_DROP_MILLISECONDS = 35.75
+local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 33.0
+local UPSCALING_MEASUREMENT_SECONDS = 2.5
+local UPSCALING_REVERT_PAUSE_SECONDS = 10
+local UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS = 2.0
+local UPSCALING_MAXIMUM_CLIMB_COST_MILLISECONDS = 2.4
+local UPSCALING_SAMPLE_LIMIT_MILLISECONDS = 250
+
+local upscaling = {
+  interface = nil,
+  type = sdk.find_type_definition("via.render.UpscalingInterface"),
+  lastFrame = now(),
+  window = {},
+  nextCheck = 0,
+  nextChange = 0,
+  levelIndex = nil,
+  ceilingIndex = nil,
+  commanded = nil,
+  climbChecks = 0,
+  slowChecks = 0,
+  revertsInRow = 0,
+  dropStartedAt = nil,
+  medianBeforeDrop = nil,
+  levelBeforeDrop = nil,
+  pauseUntil = 0,
+  pauseLevel = nil,
+  climbCostMilliseconds = {},
+  inQuest = nil,
+}
+
+local function findUpscalingLevelIndex(value)
+  for index, level in ipairs(UPSCALING_LEVELS) do
+    if level == value then return index end
+  end
+
+  return nil
+end
+
+local missionState = nil
+
+local function isPlayingQuest()
+  missionState = missionState or sdk.get_managed_singleton("app.MissionManager")
+  if not missionState then return false end
+
+  local ok, value = pcall(function() return missionState:call("get_IsPlayingQuest") end)
+
+  return ok and value == true
+end
+
+local function findResolutionCeilingIndex(liveIndex, inQuest)
+  if inQuest then
+    return findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME.balanced) or liveIndex
+  end
+
+  local configuredIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[settings.DynamicResolutionCeiling])
+
+  return math.max(configuredIndex or liveIndex, liveIndex)
+end
+
+local function readUpscalingLevel()
+  if not upscaling.interface then return nil end
+
+  local ok, value = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "get_UpscalingQuality")
+  if not ok or not value then return nil end
+
+  return tonumber(value)
+end
+
+local RESOLUTION_LOG_PATH = "ResolutionLog-v5.csv"
+local RESOLUTION_LOG_SECONDS = 30
+local RESOLUTION_LOG_LIMIT_BYTES = 4000000
+local RESOLUTION_LOG_SCHEMA = "5"
+local RESOLUTION_LOG_COLUMNS = {
+  "kind", "time", "quest", "fromLevel", "toLevel", "level", "median", "p90", "missed30", "frames",
+  "medianBefore", "medianAfter", "gain", "switches", "turnPercent", "extra",
+}
+
+local function logResolutionRow(values)
+  if not settings.ResolutionLog then return end
+
+  local parts = {}
+  for index, column in ipairs(RESOLUTION_LOG_COLUMNS) do
+    local value = values[column]
+    parts[index] = value == nil and "" or tostring(value)
+  end
+
+  local file = io.open(RESOLUTION_LOG_PATH, "a")
+  if not file then return end
+
+  file:write(table.concat(parts, ",") .. "\n")
+  file:close()
+end
+
+local function prepareResolutionLog()
+  if not settings.ResolutionLog then return end
+
+  local existing = io.open(RESOLUTION_LOG_PATH, "r")
+  local needsHeader = existing == nil
+  local shouldRotate = false
+  if existing then
+    local size = existing:seek("end")
+    existing:close()
+    shouldRotate = (size or 0) > RESOLUTION_LOG_LIMIT_BYTES
+  end
+
+  if shouldRotate then
+    -- Only start a new file if the old one moved; otherwise keep appending rather than lose it.
+    needsHeader = os.rename(RESOLUTION_LOG_PATH, RESOLUTION_LOG_PATH .. ".old") and true or false
+  end
+
+  local file = needsHeader and io.open(RESOLUTION_LOG_PATH, "w") or nil
+  if file then
+    file:write(table.concat(RESOLUTION_LOG_COLUMNS, ",") .. "\n")
+    file:close()
+  end
+
+  logResolutionRow({
+    kind = "session",
+    time = os.date("%Y-%m-%dT%H:%M:%S"),
+    extra = string.format("schema=%s slow=%.1f ultraDrop=%.2f floor=%s ceiling=%s",
+      RESOLUTION_LOG_SCHEMA, settings.SlowFrameMilliseconds, UPSCALING_ULTRA_DROP_MILLISECONDS,
+      settings.DynamicResolutionFloor, settings.DynamicResolutionCeiling),
+  })
+end
+
+prepareResolutionLog()
+
+local resolutionLog = {
+  last = now(),
+  nextWrite = 0,
+  switches = 0,
+  samples = {},
+  frames = 0,
+  turnFrames = 0,
+  level = nil,
+  windowLevel = nil,
+  mixedLevel = false,
+}
+
+local function resetUpscalingWindow()
+  upscaling.window = {}
+  upscaling.climbChecks = 0
+  upscaling.slowChecks = 0
+end
+
+local function commandUpscalingLevel(index, cooldownSeconds)
+  local ok = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[index])
+  if not ok then return false end
+
+  upscaling.levelIndex = index
+  upscaling.commanded = UPSCALING_LEVELS[index]
+  upscaling.nextChange = now() + (cooldownSeconds or settings.DynamicResolutionClimbCooldownSeconds)
+  resetUpscalingWindow()
+
+  return true
+end
+
+local function restoreUpscalingLevel()
+  local ceilingIndex = upscaling.ceilingIndex
+  if not ceilingIndex or not upscaling.interface then return end
+
+  local ok = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[ceilingIndex])
+  if not ok then return end
+
+  upscaling.levelIndex = ceilingIndex
+  upscaling.commanded = nil
+  resetUpscalingWindow()
+end
+
+local function findQuietWindowMedian()
+  local values = {}
+  for _, entry in ipairs(upscaling.window) do
+    if not entry.turn then table.insert(values, entry.milliseconds) end
+  end
+
+  if #values < UPSCALING_MINIMUM_QUIET_FRAMES then return nil end
+
+  table.sort(values)
+
+  return values[math.floor(#values * 0.5) + 1]
+end
+
+local function finishDropMeasurement(timestamp, quietMedianMilliseconds)
+  local gainMilliseconds = upscaling.medianBeforeDrop - quietMedianMilliseconds
+  local currentLevel = readUpscalingLevel()
+
+  logResolutionRow({
+    kind = "drop",
+    time = os.date("%Y-%m-%dT%H:%M:%S"),
+    quest = isPlayingQuest(),
+    fromLevel = upscaling.levelBeforeDrop,
+    toLevel = currentLevel,
+    level = currentLevel,
+    medianBefore = string.format("%.2f", upscaling.medianBeforeDrop),
+    medianAfter = string.format("%.2f", quietMedianMilliseconds),
+    gain = string.format("%.2f", gainMilliseconds),
+  })
+
+  upscaling.dropStartedAt = nil
+
+  if gainMilliseconds >= 0 then
+    upscaling.revertsInRow = 0
+    upscaling.climbCostMilliseconds[upscaling.levelIndex] = math.min(gainMilliseconds, UPSCALING_MAXIMUM_CLIMB_COST_MILLISECONDS)
+
+    return
+  end
+
+  upscaling.revertsInRow = upscaling.revertsInRow + 1
+  if upscaling.revertsInRow < 2 then return end
+
+  upscaling.revertsInRow = 0
+  upscaling.pauseUntil = timestamp + UPSCALING_REVERT_PAUSE_SECONDS
+  upscaling.pauseLevel = upscaling.levelIndex
+  if upscaling.levelIndex < upscaling.ceilingIndex then
+    commandUpscalingLevel(upscaling.levelIndex + 1)
+  end
+end
+
+local function synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
+  local ceilingIndex = findResolutionCeilingIndex(liveIndex, inQuest)
+  local hasQuestChanged = inQuest ~= upscaling.inQuest
+
+  if hasQuestChanged then
+    upscaling.inQuest = inQuest
+    upscaling.ceilingIndex = ceilingIndex
+    upscaling.levelIndex = liveIndex
+    upscaling.pauseUntil = 0
+    upscaling.pauseLevel = nil
+    upscaling.climbCostMilliseconds = {}
+    upscaling.revertsInRow = 0
+    upscaling.dropStartedAt = nil
+    resetUpscalingWindow()
+  end
+
+  local shouldRestoreQuality = hasQuestChanged and not inQuest and liveIndex ~= ceilingIndex
+  if shouldRestoreQuality then commandUpscalingLevel(ceilingIndex) end
+  if hasQuestChanged then return nil end
+
+  upscaling.ceilingIndex = ceilingIndex
+
+  local hasUnexpectedLevel = upscaling.commanded and liveValue ~= upscaling.commanded
+  local hasManualLevelChange = not upscaling.commanded and liveIndex ~= upscaling.levelIndex
+  if hasUnexpectedLevel or hasManualLevelChange then
+    upscaling.levelIndex = liveIndex
+    upscaling.commanded = nil
+    resetUpscalingWindow()
+
+    return nil
+  end
+
+  return ceilingIndex
+end
+
+local function climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceilingIndex, inQuest)
+  local climbCostMilliseconds = upscaling.climbCostMilliseconds[upscaling.levelIndex]
+    or UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS
+  local isCalm = timestamp - state.lastMove > UPSCALING_CALM_SECONDS
+  local climbBarMilliseconds = inQuest and UPSCALING_CLIMB_BAR_MILLISECONDS or settings.FastFrameMilliseconds
+  local isAtUltraPerformance = UPSCALING_LEVELS[upscaling.levelIndex] == UPSCALING_LEVEL_BY_NAME.ultraPerformance
+  if inQuest and isAtUltraPerformance then climbBarMilliseconds = UPSCALING_ULTRA_CLIMB_MILLISECONDS end
+
+  local canClimb = quietMedianMilliseconds + climbCostMilliseconds < climbBarMilliseconds
+    and isCalm and upscaling.levelIndex < ceilingIndex
+  if not canClimb then
+    upscaling.climbChecks = 0
+
+    return false
+  end
+
+  upscaling.climbChecks = upscaling.climbChecks + 1
+  if upscaling.climbChecks >= UPSCALING_CLIMB_CHECKS then
+    upscaling.climbChecks = 0
+    commandUpscalingLevel(upscaling.levelIndex + 1)
+  end
+
+  return true
+end
+
+local function dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIndex, inQuest)
+  local dropBarMilliseconds = settings.SlowFrameMilliseconds
+  local nextLevel = UPSCALING_LEVELS[upscaling.levelIndex - 1]
+  local isDroppingToUltraPerformance = inQuest and nextLevel == UPSCALING_LEVEL_BY_NAME.ultraPerformance
+  if isDroppingToUltraPerformance then dropBarMilliseconds = UPSCALING_ULTRA_DROP_MILLISECONDS end
+
+  if quietMedianMilliseconds > dropBarMilliseconds then
+    upscaling.slowChecks = upscaling.slowChecks + 1
+  else
+    upscaling.slowChecks = math.max(0, upscaling.slowChecks - 1)
+  end
+
+  if upscaling.slowChecks < UPSCALING_DROP_CHECKS then return end
+  if upscaling.levelIndex <= floorIndex then return end
+  if timestamp < upscaling.pauseUntil and upscaling.pauseLevel == upscaling.levelIndex then return end
+
+  local beforeLevel = upscaling.levelIndex
+  local didCommand = commandUpscalingLevel(beforeLevel - 1, settings.DynamicResolutionDropCooldownSeconds)
+  if not didCommand then return end
+
+  upscaling.dropStartedAt = timestamp
+  upscaling.medianBeforeDrop = quietMedianMilliseconds
+  upscaling.levelBeforeDrop = UPSCALING_LEVELS[beforeLevel]
+end
+
+local function recordUpscalingSample(timestamp)
+  local frameMilliseconds = (timestamp - upscaling.lastFrame) * 1000
+  upscaling.lastFrame = timestamp
+  if frameMilliseconds <= 0 or frameMilliseconds >= UPSCALING_SAMPLE_LIMIT_MILLISECONDS then return false end
+
+  local isTurning = (state.turnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
+  table.insert(upscaling.window, { milliseconds = frameMilliseconds, turn = isTurning })
+  if #upscaling.window > UPSCALING_WINDOW_FRAMES then table.remove(upscaling.window, 1) end
+
+  return true
+end
+
+local function updateDynamicResolution()
+  if not settings.DynamicResolution then return end
+
+  upscaling.interface = upscaling.interface or sdk.get_native_singleton("via.render.UpscalingInterface")
+  if not upscaling.interface then return end
+
+  local timestamp = now()
+  if not recordUpscalingSample(timestamp) then return end
+
+  if timestamp < upscaling.nextCheck then return end
+  upscaling.nextCheck = timestamp + UPSCALING_CHECK_SECONDS
+
+  local quietMedianMilliseconds = findQuietWindowMedian()
+  if not quietMedianMilliseconds then return end
+
+  local liveValue = readUpscalingLevel()
+  local liveIndex = findUpscalingLevelIndex(liveValue)
+  if not liveIndex then return end
+
+  local inQuest = isPlayingQuest()
+  local ceilingIndex = synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
+  if not ceilingIndex then return end
+
+  local floorIndex = ceilingIndex
+  if inQuest then
+    floorIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[settings.DynamicResolutionFloor]) or ceilingIndex
+  end
+
+  if upscaling.dropStartedAt then
+    if timestamp - upscaling.dropStartedAt < UPSCALING_MEASUREMENT_SECONDS then return end
+
+    finishDropMeasurement(timestamp, quietMedianMilliseconds)
+
+    return
+  end
+
+  if timestamp < upscaling.nextChange then return end
+  if climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceilingIndex, inQuest) then return end
+
+  dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIndex, inQuest)
+end
+
+re.on_frame(updateDynamicResolution)
+
+re.on_frame(function()
+  if not settings.ResolutionLog then return end
+
+  local timestamp = now()
+  local frameMilliseconds = (timestamp - resolutionLog.last) * 1000
+  resolutionLog.last = timestamp
+
+  local isUsableSample = frameMilliseconds > 0 and frameMilliseconds < 400
+  local isTurning = (state.turnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
+  if isUsableSample and isTurning then resolutionLog.turnFrames = resolutionLog.turnFrames + 1 end
+
+  if isUsableSample then
+    table.insert(resolutionLog.samples, frameMilliseconds)
+    resolutionLog.frames = resolutionLog.frames + 1
+  end
+
+  local level = readUpscalingLevel()
+  if resolutionLog.windowLevel == nil then resolutionLog.windowLevel = level end
+  if level ~= resolutionLog.windowLevel then resolutionLog.mixedLevel = true end
+
+  local hasLevelChanged = level ~= resolutionLog.level
+  if hasLevelChanged and resolutionLog.level ~= nil then resolutionLog.switches = resolutionLog.switches + 1 end
+  if hasLevelChanged then resolutionLog.level = level end
+
+  if timestamp < resolutionLog.nextWrite then return end
+
+  resolutionLog.nextWrite = timestamp + RESOLUTION_LOG_SECONDS
+  local samples = resolutionLog.samples
+  local switches = resolutionLog.switches
+  local frames = resolutionLog.frames
+  local turnFrames = resolutionLog.turnFrames
+  local windowLevel = resolutionLog.windowLevel
+  local mixedLevel = resolutionLog.mixedLevel
+
+  resolutionLog.samples = {}
+  resolutionLog.switches = 0
+  resolutionLog.frames = 0
+  resolutionLog.turnFrames = 0
+  resolutionLog.windowLevel = nil
+  resolutionLog.mixedLevel = false
+
+  if #samples < 10 then return end
+
+  table.sort(samples)
+  local count = #samples
+  local missedFrames = 0
+  for _, value in ipairs(samples) do
+    if value > 33.333 then missedFrames = missedFrames + 1 end
+  end
+
+  logResolutionRow({
+    kind = "window",
+    time = os.date("%Y-%m-%dT%H:%M:%S"),
+    quest = isPlayingQuest(),
+    level = mixedLevel and "mixed" or windowLevel,
+    median = string.format("%.2f", samples[math.floor(count * 0.5)]),
+    p90 = string.format("%.2f", samples[math.floor(count * 0.9)]),
+    missed30 = string.format("%.1f", missedFrames / count * 100),
+    frames = frames,
+    switches = switches,
+    turnPercent = frames > 0 and string.format("%.1f", turnFrames / frames * 100) or "",
+  })
+end)
 
 local foliageFlags = {
   "DrawShadowCast",
@@ -392,15 +842,15 @@ local function refreshRendererProfile(seconds)
   state.lastRenderer = seconds
 end
 
-local function didCameraRotate(rotation)
+local function cameraTurnRadians(rotation)
   local previous = state.rotation
   state.rotation = rotation
-  if not previous then return false end
+  if not previous then return 0 end
 
   local dot = math.abs(rotation.x * previous.x + rotation.y * previous.y
     + rotation.z * previous.z + rotation.w * previous.w)
 
-  return 2 * math.acos(math.min(1, dot)) > 0.003
+  return 2 * math.acos(math.min(1, dot))
 end
 
 local function updateCloudSteps(turning)
@@ -449,7 +899,9 @@ re.on_application_entry("WaitForVblank", function()
 
   local transform = camera:call("get_GameObject"):call("get_Transform")
   local rotation, position = transform:call("get_Rotation"), transform:call("get_Position")
-  if didCameraRotate(rotation) then state.lastMove = seconds end
+  local turnRadians = cameraTurnRadians(rotation)
+  state.turnRadians = turnRadians
+  if turnRadians > TURN_RADIANS then state.lastMove = seconds end
 
   local turning = seconds - state.lastMove < RESTORE_DELAY
   updateCloudSteps(turning)
@@ -717,6 +1169,7 @@ pcall(sdk.hook, sdk.find_type_definition("via.effect.script.CreatedEffectContain
 re.on_script_reset(function()
   pcall(restoreScene)
   pcall(restoreLights)
+  pcall(restoreUpscalingLevel)
 end)
 
 local cameraManagerType = sdk.find_type_definition("app.CameraManager")
@@ -750,6 +1203,10 @@ re.on_draw_ui(function()
     state.needsScan, state.lastRenderer = true, 0
     saveSettings()
   end
+
+  changed, settings.DynamicResolution = imgui.checkbox("Dynamic resolution", settings.DynamicResolution)
+  if changed and not settings.DynamicResolution then restoreUpscalingLevel() end
+  if changed then saveSettings() end
 
   imgui.tree_pop()
 end)

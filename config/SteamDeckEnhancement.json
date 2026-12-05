@@ -1,4 +1,12 @@
 {
   "KeepPercent": 25,
-  "AnimalKeepPercent": 25
+  "AnimalKeepPercent": 25,
+  "DynamicResolution": true,
+  "SlowFrameMilliseconds": 34.0,
+  "FastFrameMilliseconds": 33.0,
+  "DynamicResolutionFloor": "ultraPerformance",
+  "DynamicResolutionCeiling": "maxQuality",
+  "ResolutionLog": true,
+  "DynamicResolutionDropCooldownSeconds": 2.5,
+  "DynamicResolutionClimbCooldownSeconds": 5.0
 }

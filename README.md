@@ -49,6 +49,7 @@ Open `Steam Deck Performance` in the REFramework menu.
 |---|---:|
 | Small monsters kept (%) | 25 |
 | Wildlife kept (%) | 25 |
+| Dynamic resolution | On |
 
 Quest targets and useful endemic life are never removed. Changes save immediately.
 
@@ -59,6 +60,7 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 - Reduces distant foliage, grass, mesh, light and shadow work.
 - Keeps nearby savannah grass visible.
 - Uses MAKO FG for smooth displayed motion. It does not raise the game's real FPS.
+- Targets 30 FPS in quests with dynamic resolution. It uses Balanced through Ultra Performance as needed and restores Max Quality outside quests.
 - OptiScaler is used for the upscaling, with the cyboman FSR 4.1.2 Lite Lossy DLL.
 
 ## Options
