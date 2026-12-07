@@ -53,26 +53,18 @@ local function now()
   return stopwatch:call(nil) / 10000000
 end
 
-local function toWinePath(path)
-  if path:sub(1, 1) ~= "/" then return path end
-
-  return "Z:" .. path:gsub("/", "\\")
-end
-
 local function findMakoConfigPath()
   local candidates = {
-    os.getenv("MAKO_CONFIG"),
-    os.getenv("XDG_CONFIG_HOME") and (os.getenv("XDG_CONFIG_HOME") .. "/mako-render/conf.toml"),
-    os.getenv("HOME") and (os.getenv("HOME") .. "/.config/mako-render/conf.toml"),
+    "Z:\\home\\deck\\.config\\mako-render\\conf.toml",
     "/home/deck/.config/mako-render/conf.toml",
   }
 
   for _, path in ipairs(candidates) do
-    local file = path and io.open(toWinePath(path), "r")
+    local file = io.open(path, "r")
     if file then
       file:close()
 
-      return toWinePath(path)
+      return path
     end
   end
 
