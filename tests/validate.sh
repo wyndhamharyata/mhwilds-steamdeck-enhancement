@@ -15,12 +15,16 @@ cfg = (root / 'config/SteamDeckEnhancement.json').read_text()
 assert '"KeepPercent": 25' in cfg
 assert '"AnimalKeepPercent": 25' in cfg
 assert '"CullAmount": 0' in cfg
+assert '"CullEnabled": true' in cfg
 assert 'sm13_' in cfg
 install = (root / 'install.sh').read_text()
 assert 'culling_dll' not in install
 lua = (root / 'autorun/SteamDeckEnhancement.lua').read_text()
 assert 'settings.CullAmount' in lua
-assert 'if settings.CullAmount <= 0 then return end' in lua
+assert 'settings.CullAmount <= 0' in lua
+assert (root / 'autorun/DensityCulling.lua').exists()
+assert 'settings.CullEnabled' in lua
+assert 'Cull repeated props' in lua
 assert 'settings.CullExempt' in lua
 opti = (root / 'config/OptiScaler.ini').read_text(errors='surrogateescape')
 assert 'FGInput = nofg' in opti
@@ -50,7 +54,7 @@ else
 fi
 
 if command -v lua >/dev/null 2>&1; then
-  (cd "$ROOT" && lua tests/test_mako_frame_generation.lua)
+  (cd "$ROOT" && lua tests/test_mako_frame_generation.lua && lua tests/test_density_culling.lua)
 else
   echo "lua unavailable; skipped MAKO toggle test"
 fi

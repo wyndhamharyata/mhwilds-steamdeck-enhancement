@@ -279,6 +279,7 @@ install_consolidated_mod() {
 
   cp -f "$ROOT/autorun/SteamDeckEnhancement.lua" "$AUTORUN/SteamDeckEnhancement.lua"
   cp -f "$ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN/MakoFrameGeneration.lua"
+  cp -f "$ROOT/autorun/DensityCulling.lua" "$AUTORUN/DensityCulling.lua"
 }
 
 install_measured_config() {

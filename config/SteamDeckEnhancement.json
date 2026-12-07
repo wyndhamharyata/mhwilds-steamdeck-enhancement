@@ -14,6 +14,7 @@
   "DynamicResolutionDropCooldownSeconds": 2.5,
   "DynamicResolutionClimbCooldownSeconds": 5.0,
   "CullAmount": 0,
+  "CullEnabled": true,
   "CullExempt": [
     "sm13_",
     "Vine",

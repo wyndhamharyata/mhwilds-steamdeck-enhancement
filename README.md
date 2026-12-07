@@ -35,7 +35,7 @@ The preset includes a clean-room scenery culler. It needs no third-party plugin 
 
 Mesh culling is experimental and off by default (`CullAmount: 0`). While it is off, the mod does not scan meshes or change their draw flags.
 
-To opt in, set `CullAmount` in `reframework/data/SteamDeckEnhancement.json` from `1` (cull a few eligible props) to `10` (cull every eligible prop). Selection uses world position, so a prop keeps the same state across map loads. Names containing `sm13_`, `Vine` or `Liana` are exempt; add more name fragments to `CullExempt` if needed.
+To opt in, set `CullAmount` in `reframework/data/SteamDeckEnhancement.json` from `1` (thin 5% of dense clusters) to `10` (thin 50%). Only families with at least five nearby copies are touched, and every cluster keeps at least two copies. Unique props, gimmicks, grass and objects near the world origin are skipped. Names containing `sm13_`, `Vine` or `Liana` are exempt; add more name fragments to `CullExempt` if needed.
 
 To record culled prop names, set `LogCulledNames` to `true`. The next map load writes them to `reframework/data/CulledNames.txt`.
 
@@ -47,6 +47,8 @@ Open `Steam Deck Performance` in the REFramework menu.
 |---|---:|
 | Small monsters kept (%) | 25 |
 | Wildlife kept (%) | 25 |
+| Thin grass | On |
+| Cull repeated props | Off |
 | Dynamic resolution | On |
 | Frame generation | MAKO toggle when MAKO is used |
 

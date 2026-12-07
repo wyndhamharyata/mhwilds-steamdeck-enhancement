@@ -6,8 +6,11 @@ if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
 if settings.CullAmount == nil then settings.CullAmount = 0 end
+if settings.CullEnabled == nil then settings.CullEnabled = true end
 -- sm13_ holds the climbable path vines, which must never be culled.
 if type(settings.CullExempt) ~= "table" then settings.CullExempt = { "sm13_", "Vine", "Liana" } end
+local loadedDensityCulling, DensityCulling = pcall(require, "DensityCulling")
+if not loadedDensityCulling then DensityCulling = nil end
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
 if settings.FrameGenerationEnabled == nil then settings.FrameGenerationEnabled = true end
@@ -129,6 +132,7 @@ local state = {
   grassIndex = 1,
   dirty = false,
   grassDirty = false,
+  culledMeshes = {},
 }
 
 -- Upscaling quality values are the game's own, ordered from lightest to heaviest render scale.
@@ -827,36 +831,68 @@ local function isCullExempt(name)
   return false
 end
 
--- Props keep the same fate across loads, unlike a list index that changes with load order.
-local function isCullSelected(x, z)
-  local digit = (math.abs(x) + math.abs(z)) * 10 % 1
+local function isCullEligible(name)
+  local prefix = name:sub(1, 2)
 
-  return digit * 10 < settings.CullAmount
+  return prefix == "sm" or prefix == "st" or prefix == "Pr"
+end
+
+local function isNearOrigin(position)
+  return math.abs(position.x) < 1 and math.abs(position.z) < 1
+end
+
+local function restoreCulledMeshes()
+  for _, mesh in ipairs(state.culledMeshes or {}) do
+    pcall(function() mesh.component:call("set_DrawDefault", mesh.draw) end)
+  end
+  state.culledMeshes = {}
 end
 
 local function scanMeshes(scene)
-  if settings.CullAmount <= 0 then return end
+  if settings.CullAmount <= 0 or not settings.CullEnabled or not DensityCulling then return end
 
   local meshes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Mesh"))
   if not meshes then return end
 
+  local entries = {}
   for i = 0, meshes:get_size() - 1 do
     local component = meshes:get_element(i)
     local gameObject = component:call("get_GameObject")
     local name = gameObject and gameObject:call("get_Name") or ""
-    local prefix = name:sub(1, 2)
+    local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
+    local eligible = isCullEligible(name) and not isGrass
 
-    local eligible = (prefix == "sm" or prefix == "Gm" or prefix == "st" or prefix == "Pr")
     if eligible and not isPlayer(gameObject) and not isCullExempt(name) then
       local position = gameObject:call("get_Transform"):call("get_Position")
-      local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
-      local isTent = name:sub(1, 5) == "Gm100"
-      local culled = not (isGrass or isTent) and isCullSelected(position.x, position.z)
-      local draw = isTent or component:call("get_DrawDefault")
-      component:call("set_DrawDefault", draw and not culled)
-      if culled then noteCulledName(name, position, component) end
+      if not isNearOrigin(position) then
+        entries[#entries + 1] = {
+          component = component,
+          name = name,
+          family = DensityCulling.familyOf(name),
+          x = position.x,
+          y = position.y,
+          z = position.z,
+        }
+      end
     end
   end
+
+  for _, entry in ipairs(DensityCulling.plan(entries, settings.CullAmount)) do
+    local draw = entry.component:call("get_DrawDefault")
+    entry.component:call("set_DrawDefault", false)
+    state.culledMeshes[#state.culledMeshes + 1] = { component = entry.component, draw = draw }
+    noteCulledName(entry.name, entry, entry.component)
+  end
+end
+
+local function refreshMeshCulling()
+  restoreCulledMeshes()
+  culledNames = {}
+
+  local scene = currentScene()
+  if scene then scanMeshes(scene) end
+
+  writeCulledNames()
 end
 
 local function finishScan()
@@ -869,7 +905,7 @@ end
 
 local function scanScene()
   state.cloud, state.cloudSteps, state.fog = nil, nil, nil
-  state.foliage, state.grass = {}, {}
+  state.foliage, state.grass, state.culledMeshes = {}, {}, {}
   culledNames = {}
 
   local scene = currentScene()
@@ -925,6 +961,8 @@ local function restoreScene()
     foliage.component:call("set_DrawDefault", foliage.draw)
     foliage.component:call("set_AllowDensityCulling", false)
   end
+
+  restoreCulledMeshes()
 
   state.cloudTurning = false
 end
@@ -1292,6 +1330,13 @@ re.on_draw_ui(function()
   if changed then
     restoreScene()
     state.needsScan, state.lastRenderer = true, 0
+    saveSettings()
+  end
+
+  local cullLabel = string.format("Cull repeated props (%d hidden)", #state.culledMeshes)
+  changed, settings.CullEnabled = imgui.checkbox(cullLabel, settings.CullEnabled)
+  if changed then
+    refreshMeshCulling()
     saveSettings()
   end
 
