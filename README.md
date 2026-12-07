@@ -2,9 +2,9 @@
 
 All-in-One solution for best experience with Monster Hunter Wilds on Steam Deck. It is not only for the sake of frame rate, but also the best visual while targeting stable 30 FPS. 
 
-| | |
-|---|---|
-| [![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y) | [![Monster Hunter Wilds on Steam Deck vs Lowest preset](https://img.youtube.com/vi/A4y6qX04epY/maxresdefault.jpg)](https://www.youtube.com/watch?v=A4y6qX04epY) |
+| | | |
+|---|---|---|
+| [![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y) | [![Monster Hunter Wilds on Steam Deck vs Lowest preset](https://img.youtube.com/vi/A4y6qX04epY/maxresdefault.jpg)](https://www.youtube.com/watch?v=A4y6qX04epY) | [![Dynamic resolution demo](https://img.youtube.com/vi/sERTwI-hfk8/maxresdefault.jpg)](https://youtu.be/sERTwI-hfk8) |
 
 
 ## Install
@@ -50,6 +50,7 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Small monsters kept (%) | 25 |
 | Wildlife kept (%) | 25 |
 | Dynamic resolution | On |
+| Frame generation (MAKO) | On |
 
 Quest targets and useful endemic life are never removed. Changes save immediately.
 
@@ -60,7 +61,8 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 - Reduces distant foliage, grass, mesh, light and shadow work.
 - Keeps nearby savannah grass visible.
 - Uses MAKO FG for smooth displayed motion. It does not raise the game's real FPS.
-- Targets 30 FPS in quests with dynamic resolution. It uses Balanced through Ultra Performance as needed and restores Max Quality outside quests.
+- Targets 30 FPS in quests with dynamic resolution. It uses Balanced through Ultra Performance as needed.
+- Also uses dynamic resolution outside quests, but stays between Max Quality and Max Performance. It drops later and recovers sooner than in a quest.
 - OptiScaler is used for the upscaling, with the cyboman FSR 4.1.2 Lite Lossy DLL.
 
 ## Options
@@ -71,11 +73,21 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 
 ## Uninstall
 
-1. Close the game.
-2. Delete `SteamDeckEnhancement.lua` from `reframework/autorun`.
-3. Copy files back from `~/.local/share/mhwilds-enhancement/backups/<timestamp>/` if you want the previous settings.
-4. Remove MAKO Renderer from its application menu if you no longer want frame generation.
-5. Remove the launch option from Steam.
+Close the game, then run the uninstaller from the repository:
+
+```sh
+./uninstall.sh
+```
+
+If you installed with the one-line installer and do not have the repository, run:
+
+```sh
+curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/uninstall.sh | bash
+```
+
+It clears the Steam launch option, removes the mod and its DLLs, unlocks `config.ini`, and uninstalls MAKO. Your timestamped backups stay in `~/.local/share/mhwilds-enhancement/backups`.
+
+If the uninstaller cannot find the game, pass `--game-dir PATH`. Use `--dry-run` to see what it would remove.
 
 ## Support
 

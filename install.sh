@@ -299,6 +299,7 @@ install_consolidated_mod() {
   done
 
   cp -f "$ROOT/autorun/SteamDeckEnhancement.lua" "$AUTORUN/SteamDeckEnhancement.lua"
+  cp -f "$ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN/MakoFrameGeneration.lua"
 }
 
 install_measured_config() {

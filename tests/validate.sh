@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 bash -n "$ROOT/install.sh"
+bash -n "$ROOT/uninstall.sh"
 python3 - "$ROOT" <<'PY'
 import json, pathlib
 root = pathlib.Path(__import__('sys').argv[1])
@@ -34,8 +35,15 @@ PY
 
 if command -v luac >/dev/null 2>&1; then
   luac -p "$ROOT/autorun/SteamDeckEnhancement.lua"
+  luac -p "$ROOT/autorun/MakoFrameGeneration.lua"
   echo "lua ok"
 else
   echo "luac unavailable; skipped Lua syntax check"
+fi
+
+if command -v lua >/dev/null 2>&1; then
+  (cd "$ROOT" && lua tests/test_mako_frame_generation.lua)
+else
+  echo "lua unavailable; skipped MAKO toggle test"
 fi
 echo "validation passed"

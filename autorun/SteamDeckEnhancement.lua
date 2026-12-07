@@ -7,12 +7,18 @@ if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
+if settings.FrameGenerationEnabled == nil then settings.FrameGenerationEnabled = true end
 if settings.DynamicResolutionDropCooldownSeconds == nil then settings.DynamicResolutionDropCooldownSeconds = 2.5 end
 if settings.SlowFrameMilliseconds == nil then settings.SlowFrameMilliseconds = 34.0 end
-if settings.FastFrameMilliseconds == nil then settings.FastFrameMilliseconds = 33.0 end
 if settings.DynamicResolutionFloor == nil then settings.DynamicResolutionFloor = "ultraPerformance" end
+if settings.DynamicResolutionOutsideFloor == nil then settings.DynamicResolutionOutsideFloor = "maxPerformance" end
+if settings.DynamicResolutionOutsideDropMilliseconds == nil then settings.DynamicResolutionOutsideDropMilliseconds = 37.0 end
+if settings.DynamicResolutionOutsideClimbMilliseconds == nil then settings.DynamicResolutionOutsideClimbMilliseconds = 35.0 end
 if settings.DynamicResolutionCeiling == nil then settings.DynamicResolutionCeiling = "maxQuality" end
 if settings.DynamicResolutionClimbCooldownSeconds == nil then settings.DynamicResolutionClimbCooldownSeconds = 5.0 end
+
+local loadedMakoModule, MakoFrameGeneration = pcall(require, "MakoFrameGeneration")
+if not loadedMakoModule then MakoFrameGeneration = nil end
 
 local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
@@ -47,6 +53,87 @@ local function now()
   return stopwatch:call(nil) / 10000000
 end
 
+local function toWinePath(path)
+  if path:sub(1, 1) ~= "/" then return path end
+
+  return "Z:" .. path:gsub("/", "\\")
+end
+
+local function findMakoConfigPath()
+  local candidates = {
+    os.getenv("MAKO_CONFIG"),
+    os.getenv("XDG_CONFIG_HOME") and (os.getenv("XDG_CONFIG_HOME") .. "/mako-render/conf.toml"),
+    os.getenv("HOME") and (os.getenv("HOME") .. "/.config/mako-render/conf.toml"),
+    "/home/deck/.config/mako-render/conf.toml",
+  }
+
+  for _, path in ipairs(candidates) do
+    local file = path and io.open(toWinePath(path), "r")
+    if file then
+      file:close()
+
+      return toWinePath(path)
+    end
+  end
+
+  return nil
+end
+
+local function readTextFile(path)
+  local file = io.open(path, "r")
+  if not file then return nil end
+
+  local content = file:read("*a")
+  file:close()
+
+  return content
+end
+
+local makoConfigPath = findMakoConfigPath()
+
+local function readMakoFrameGeneration()
+  if not makoConfigPath or not MakoFrameGeneration then return nil end
+
+  local content = readTextFile(makoConfigPath)
+  if not content then return nil end
+
+  return MakoFrameGeneration.readEnabled(content)
+end
+
+local function writeMakoFrameGeneration(enabled)
+  if not makoConfigPath or not MakoFrameGeneration then return false end
+
+  local content = readTextFile(makoConfigPath)
+  if not content then return false end
+
+  local updated = MakoFrameGeneration.setEnabled(content, enabled)
+  if not updated then return false end
+
+  local file = io.open(makoConfigPath, "w")
+  if not file then return false end
+
+  file:write(updated)
+  file:close()
+
+  return true
+end
+
+local savedFrameGeneration = readMakoFrameGeneration()
+if savedFrameGeneration ~= nil then settings.FrameGenerationEnabled = savedFrameGeneration end
+local makoFrameGenerationError = nil
+
+local function applyMakoFrameGeneration(enabled, previous)
+  if writeMakoFrameGeneration(enabled) then
+    makoFrameGenerationError = nil
+    saveSettings()
+
+    return
+  end
+
+  settings.FrameGenerationEnabled = previous
+  makoFrameGenerationError = "Frame generation: could not write MAKO config"
+end
+
 local function currentScene()
   return sdk.call_native_func(sceneManager, sceneManagerType, "get_CurrentScene()")
 end
@@ -77,7 +164,9 @@ local UPSCALING_WINDOW_FRAMES = 24
 local UPSCALING_MINIMUM_QUIET_FRAMES = 12
 local UPSCALING_CHECK_SECONDS = 0.4
 local UPSCALING_DROP_CHECKS = 2
+local UPSCALING_OUTSIDE_DROP_CHECKS = 3
 local UPSCALING_CLIMB_CHECKS = 5
+local UPSCALING_OUTSIDE_CLIMB_CHECKS = 3
 local UPSCALING_TURN_VETO_RADIANS = 0.03
 local UPSCALING_CALM_SECONDS = 0.6
 local UPSCALING_CLIMB_BAR_MILLISECONDS = 31.0
@@ -135,9 +224,7 @@ local function findResolutionCeilingIndex(liveIndex, inQuest)
     return findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME.balanced) or liveIndex
   end
 
-  local configuredIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[settings.DynamicResolutionCeiling])
-
-  return math.max(configuredIndex or liveIndex, liveIndex)
+  return findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[settings.DynamicResolutionCeiling]) or liveIndex
 end
 
 local function readUpscalingLevel()
@@ -200,9 +287,10 @@ local function prepareResolutionLog()
   logResolutionRow({
     kind = "session",
     time = os.date("%Y-%m-%dT%H:%M:%S"),
-    extra = string.format("schema=%s slow=%.1f ultraDrop=%.2f floor=%s ceiling=%s",
-      RESOLUTION_LOG_SCHEMA, settings.SlowFrameMilliseconds, UPSCALING_ULTRA_DROP_MILLISECONDS,
-      settings.DynamicResolutionFloor, settings.DynamicResolutionCeiling),
+    extra = string.format("schema=%s huntDrop=%.1f outsideDrop=%.1f floor=%s outsideFloor=%s ceiling=%s",
+      RESOLUTION_LOG_SCHEMA, settings.SlowFrameMilliseconds,
+      settings.DynamicResolutionOutsideDropMilliseconds, settings.DynamicResolutionFloor,
+      settings.DynamicResolutionOutsideFloor, settings.DynamicResolutionCeiling),
   })
 end
 
@@ -321,6 +409,14 @@ local function synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
 
   upscaling.ceilingIndex = ceilingIndex
 
+  local maximumQualityIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME.maxQuality) or ceilingIndex
+  local shouldLowerAboveQuality = not upscaling.commanded and liveIndex > maximumQualityIndex
+  if shouldLowerAboveQuality then
+    commandUpscalingLevel(maximumQualityIndex)
+
+    return nil
+  end
+
   local hasUnexpectedLevel = upscaling.commanded and liveValue ~= upscaling.commanded
   local hasManualLevelChange = not upscaling.commanded and liveIndex ~= upscaling.levelIndex
   if hasUnexpectedLevel or hasManualLevelChange then
@@ -338,7 +434,10 @@ local function climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceiling
   local climbCostMilliseconds = upscaling.climbCostMilliseconds[upscaling.levelIndex]
     or UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS
   local isCalm = timestamp - state.lastMove > UPSCALING_CALM_SECONDS
-  local climbBarMilliseconds = inQuest and UPSCALING_CLIMB_BAR_MILLISECONDS or settings.FastFrameMilliseconds
+  local climbCheckCount = inQuest and UPSCALING_CLIMB_CHECKS or UPSCALING_OUTSIDE_CLIMB_CHECKS
+  local climbBarMilliseconds = settings.DynamicResolutionOutsideClimbMilliseconds
+  if inQuest then climbBarMilliseconds = UPSCALING_CLIMB_BAR_MILLISECONDS end
+
   local isAtUltraPerformance = UPSCALING_LEVELS[upscaling.levelIndex] == UPSCALING_LEVEL_BY_NAME.ultraPerformance
   if inQuest and isAtUltraPerformance then climbBarMilliseconds = UPSCALING_ULTRA_CLIMB_MILLISECONDS end
 
@@ -351,7 +450,7 @@ local function climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceiling
   end
 
   upscaling.climbChecks = upscaling.climbChecks + 1
-  if upscaling.climbChecks >= UPSCALING_CLIMB_CHECKS then
+  if upscaling.climbChecks >= climbCheckCount then
     upscaling.climbChecks = 0
     commandUpscalingLevel(upscaling.levelIndex + 1)
   end
@@ -360,7 +459,13 @@ local function climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceiling
 end
 
 local function dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIndex, inQuest)
-  local dropBarMilliseconds = settings.SlowFrameMilliseconds
+  local dropBarMilliseconds = settings.DynamicResolutionOutsideDropMilliseconds
+  local dropCheckCount = UPSCALING_OUTSIDE_DROP_CHECKS
+  if inQuest then
+    dropBarMilliseconds = settings.SlowFrameMilliseconds
+    dropCheckCount = UPSCALING_DROP_CHECKS
+  end
+
   local nextLevel = UPSCALING_LEVELS[upscaling.levelIndex - 1]
   local isDroppingToUltraPerformance = inQuest and nextLevel == UPSCALING_LEVEL_BY_NAME.ultraPerformance
   if isDroppingToUltraPerformance then dropBarMilliseconds = UPSCALING_ULTRA_DROP_MILLISECONDS end
@@ -371,7 +476,7 @@ local function dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIn
     upscaling.slowChecks = math.max(0, upscaling.slowChecks - 1)
   end
 
-  if upscaling.slowChecks < UPSCALING_DROP_CHECKS then return end
+  if upscaling.slowChecks < dropCheckCount then return end
   if upscaling.levelIndex <= floorIndex then return end
   if timestamp < upscaling.pauseUntil and upscaling.pauseLevel == upscaling.levelIndex then return end
 
@@ -419,10 +524,9 @@ local function updateDynamicResolution()
   local ceilingIndex = synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
   if not ceilingIndex then return end
 
-  local floorIndex = ceilingIndex
-  if inQuest then
-    floorIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[settings.DynamicResolutionFloor]) or ceilingIndex
-  end
+  local floorName = inQuest and settings.DynamicResolutionFloor or settings.DynamicResolutionOutsideFloor
+  if not inQuest and floorName == "ultraPerformance" then floorName = "maxPerformance" end
+  local floorIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[floorName]) or ceilingIndex
 
   if upscaling.dropStartedAt then
     if timestamp - upscaling.dropStartedAt < UPSCALING_MEASUREMENT_SECONDS then return end
@@ -1207,6 +1311,16 @@ re.on_draw_ui(function()
   changed, settings.DynamicResolution = imgui.checkbox("Dynamic resolution", settings.DynamicResolution)
   if changed and not settings.DynamicResolution then restoreUpscalingLevel() end
   if changed then saveSettings() end
+
+  if makoConfigPath and MakoFrameGeneration then
+    local wasFrameGenerationEnabled = settings.FrameGenerationEnabled
+    changed, settings.FrameGenerationEnabled = imgui.checkbox("Frame generation (MAKO)", wasFrameGenerationEnabled)
+    if changed then applyMakoFrameGeneration(settings.FrameGenerationEnabled, wasFrameGenerationEnabled) end
+  else
+    imgui.text("Frame generation: MAKO toggle unavailable")
+  end
+
+  if makoFrameGenerationError then imgui.text(makoFrameGenerationError) end
 
   imgui.tree_pop()
 end)

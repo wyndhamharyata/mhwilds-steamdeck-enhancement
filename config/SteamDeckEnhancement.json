@@ -2,11 +2,14 @@
   "KeepPercent": 25,
   "AnimalKeepPercent": 25,
   "DynamicResolution": true,
-  "SlowFrameMilliseconds": 34.0,
-  "FastFrameMilliseconds": 33.0,
-  "DynamicResolutionFloor": "ultraPerformance",
-  "DynamicResolutionCeiling": "maxQuality",
   "ResolutionLog": true,
+  "FrameGenerationEnabled": true,
+  "SlowFrameMilliseconds": 34.0,
+  "DynamicResolutionFloor": "ultraPerformance",
+  "DynamicResolutionOutsideFloor": "maxPerformance",
+  "DynamicResolutionOutsideDropMilliseconds": 37.0,
+  "DynamicResolutionOutsideClimbMilliseconds": 35.0,
+  "DynamicResolutionCeiling": "maxQuality",
   "DynamicResolutionDropCooldownSeconds": 2.5,
   "DynamicResolutionClimbCooldownSeconds": 5.0
 }
