@@ -7,10 +7,12 @@ ROOT="$(cd -- "$(dirname -- "$SOURCE")" && pwd -P)"
 STATE="${HOME}/.local/share/mhwilds-enhancement"
 GAME_DIR="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
 FSR_DIR="${HOME}/.local/share/fsr-switch/cyboman"
-LAUNCH='WINEDLLOVERRIDES="amdxc64=n,b;dinput8=n,b;dxgi=n,b" ~/.local/bin/mako-launch %command%'
+WINEDLL_OVERRIDES='WINEDLLOVERRIDES="amdxc64=n,b;dinput8=n,b;dxgi=n,b"'
+LAUNCH=""
 
 IS_DOWNLOAD_ENABLED=1
 MORE_GRAPHICS_ZIP=""
+FRAMEGEN="auto"
 
 print_usage() {
   cat <<'EOF'
@@ -18,10 +20,12 @@ Usage: install.sh [options]
 
   --game-dir DIR       MonsterHunterWilds directory
   --more-graphics ZIP  Strongly recommended More graphics options Nexus ZIP
+  --framegen MODE      mako, lsfg, or none (default: auto)
   --offline            Skip GitHub downloads; use cached files in ~/.local/share/mhwilds-enhancement/cache
   --help               Show this help
 
-No paid frame generator is downloaded or enabled.
+LSFG requires Decky LSFG-VK and Lossless Scaling already installed.
+MAKO is installed automatically when selected.
 EOF
 }
 
@@ -37,6 +41,10 @@ parse_arguments() {
         ;;
       --more-graphics)
         MORE_GRAPHICS_ZIP="$2"
+        shift 2
+        ;;
+      --framegen)
+        FRAMEGEN="$2"
         shift 2
         ;;
       --offline)
@@ -113,7 +121,7 @@ setup_directories() {
   CACHE="$STATE/cache"
   BACKUP="$STATE/backups/$(date +%Y%m%d-%H%M%S)"
 
-  mkdir -p "$AUTORUN" "$DATA" "$PLUGINS" "$CACHE" "$BACKUP" "$HOME/.config/mako-render"
+  mkdir -p "$AUTORUN" "$DATA" "$PLUGINS" "$CACHE" "$BACKUP"
   log "Game: $GAME_DIR"
   log "Backup: $BACKUP"
 }
@@ -171,7 +179,9 @@ download_assets() {
   cyboman_url="$(find_release_asset_url zgauthier2000/fsr4-shader-performance-overrides fsr4.1.2-igpu-cyboman-rdna2-2026-11-22.7z dll-2026-11-22)"
 
   download_file "$reframework_url" REFramework.zip
-  download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.0.0/MAKO-Renderer-v5.0.0-linux.tar.xz" MAKO-Renderer-v5.0.0-linux.tar.xz
+  if [ "$FRAMEGEN" = mako ]; then
+    download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.0.0/MAKO-Renderer-v5.0.0-linux.tar.xz" MAKO-Renderer-v5.0.0-linux.tar.xz
+  fi
   download_file "$optiscaler_url" OptiScaler.7z
   download_file "$cyboman_url" CybomanFSR.7z
 }
@@ -268,6 +278,7 @@ install_mako() {
 }
 
 write_mako_config() {
+  mkdir -p "$HOME/.config/mako-render"
   cat > "$HOME/.config/mako-render/conf.toml" <<'EOF'
 version = 2
 
@@ -287,6 +298,7 @@ scaling_enabled = false
 adaptive = false
 base_fps_cap = 0
 EOF
+  ln -sfn "$HOME/.config/mako-render/conf.toml" "$DATA/mako-render-conf.toml"
 }
 
 install_consolidated_mod() {
@@ -327,12 +339,50 @@ link_cyboman_paths() {
   log "Linked cyboman FSR 4.1.2 Lite Lossy files"
 }
 
-report_lsfg() {
-  if [ -e "$HOME/lsfg" ] || [ -d "$HOME/homebrew/plugins/decky-lsfg-vk" ]; then
-    log "LSFG detected but intentionally unused; MAKO FG is the frame generator"
-  else
-    log "No LSFG detected; no paid software is required"
+configure_frame_generation() {
+  case "$FRAMEGEN" in
+    auto)
+      if [ -x "$HOME/lsfg" ] && [ -f "$HOME/.local/lib/liblsfg-vk.so" ]; then
+        FRAMEGEN=lsfg
+      else
+        FRAMEGEN=mako
+      fi
+      ;;
+    mako|lsfg|none) ;;
+    *) die "Unknown frame generator: $FRAMEGEN" ;;
+  esac
+
+  if [ "$FRAMEGEN" = lsfg ] && { [ ! -x "$HOME/lsfg" ] || [ ! -f "$HOME/.local/lib/liblsfg-vk.so" ]; }; then
+    die "LSFG not found. Install Decky LSFG-VK and Lossless Scaling first."
   fi
+
+  case "$FRAMEGEN" in
+    mako) LAUNCH="$WINEDLL_OVERRIDES ~/.local/bin/mako-launch %command%" ;;
+    lsfg) LAUNCH="$WINEDLL_OVERRIDES ~/lsfg %command%" ;;
+    none) LAUNCH="$WINEDLL_OVERRIDES %command%" ;;
+  esac
+}
+
+set_frame_generation_provider() {
+  python3 - "$DATA/SteamDeckEnhancement.json" "$FRAMEGEN" <<'PY'
+import json
+import sys
+path, provider = sys.argv[1], sys.argv[2]
+with open(path) as stream:
+    config = json.load(stream)
+config["FrameGenerationProvider"] = provider
+with open(path, "w") as stream:
+    json.dump(config, stream, indent=2)
+    stream.write("\n")
+PY
+}
+
+report_frame_generation() {
+  case "$FRAMEGEN" in
+    mako) log "Frame generation: MAKO" ;;
+    lsfg) log "Frame generation: existing Decky LSFG-VK" ;;
+    none) log "Frame generation: disabled" ;;
+  esac
 }
 
 is_steam_running() {
@@ -379,6 +429,7 @@ patch_launch_options() {
 
 main() {
   parse_arguments "$@"
+  configure_frame_generation
   fetch_packaged_files
   find_game_directory
   check_requirements
@@ -390,13 +441,16 @@ main() {
   install_reframework
   install_optiscaler
   install_cyboman_fsr
-  install_mako
-  write_mako_config
+  if [ "$FRAMEGEN" = mako ]; then
+    install_mako
+    write_mako_config
+  fi
 
   install_consolidated_mod
   install_measured_config
+  set_frame_generation_provider
   link_cyboman_paths
-  report_lsfg
+  report_frame_generation
   patch_launch_options
 
   log "Done. Return to Game Mode and launch the game."

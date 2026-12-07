@@ -4,6 +4,7 @@
   "DynamicResolution": true,
   "ResolutionLog": true,
   "FrameGenerationEnabled": true,
+  "FrameGenerationProvider": "mako",
   "SlowFrameMilliseconds": 34.0,
   "DynamicResolutionFloor": "ultraPerformance",
   "DynamicResolutionOutsideFloor": "maxPerformance",

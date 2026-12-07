@@ -18,7 +18,7 @@ curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/r
 It will download and install all of the necessary components for the mod to work. Including:
 - REFramework
 - OptiScaler
-- MAKO FG
+- MAKO FG, or your existing Decky LSFG-VK
 - cyboman FSR 4.1.2 Lite Lossy upscaler
 
 It will also set the Steam launch option, closing Steam so the change sticks.
@@ -26,6 +26,8 @@ It will also set the Steam launch option, closing Steam so the change sticks.
 The installer reads Steam's library folders, so it finds the game on a microSD card. If it still cannot find the game, pass the path with `--game-dir PATH`, for example `--game-dir /run/media/deck/CARD/steamapps/common/MonsterHunterWilds`.
 
 When it says done, return to Game Mode and launch the game.
+
+The installer auto-detects LSFG-VK. If it is installed, your existing LSFG-VK setup is used. Otherwise MAKO is installed. Force a choice with `--framegen mako`, `--framegen lsfg`, or `--framegen none`.
 
 ## Strongly recommended: Nexus object culling
 
@@ -50,9 +52,9 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Small monsters kept (%) | 25 |
 | Wildlife kept (%) | 25 |
 | Dynamic resolution | On |
-| Frame generation (MAKO) | On |
+| Frame generation | MAKO toggle when MAKO is used |
 
-Quest targets and useful endemic life are never removed. Changes save immediately.
+Quest targets and useful endemic life are never removed. Changes save immediately. With LSFG-VK, use the Decky plugin to control frame generation; the REFramework menu only shows its status.
 
 ## What the preset does
 
@@ -60,7 +62,7 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 - Applies the tested sharpness, vignette, shadow resolution and mesh/SpeedTree LOD values.
 - Reduces distant foliage, grass, mesh, light and shadow work.
 - Keeps nearby savannah grass visible.
-- Uses MAKO FG for smooth displayed motion. It does not raise the game's real FPS.
+- Uses MAKO FG or LSFG-VK for smooth displayed motion. It does not raise the game's real FPS.
 - Targets 30 FPS in quests with dynamic resolution. It uses Balanced through Ultra Performance as needed.
 - Also uses dynamic resolution outside quests, but stays between Max Quality and Max Performance. It drops later and recovers sooner than in a quest.
 - OptiScaler is used for the upscaling, with the cyboman FSR 4.1.2 Lite Lossy DLL.
@@ -69,6 +71,7 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 
 -`--game-dir PATH` — use a non-default game install path.
 -`--more-graphics ZIP` — install the strongly recommended Nexus object culler without prompting.
+-`--framegen mako|lsfg|none` — choose frame generation; default is auto-detect.
 -`--offline` — reuse files already cached by a previous install.
 
 ## Uninstall
@@ -85,7 +88,7 @@ If you installed with the one-line installer and do not have the repository, run
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/uninstall.sh | bash
 ```
 
-It clears the Steam launch option, removes the mod and its DLLs, unlocks `config.ini`, and uninstalls MAKO. Your timestamped backups stay in `~/.local/share/mhwilds-enhancement/backups`.
+It clears the Steam launch option, removes the mod and its DLLs, unlocks `config.ini`, and uninstalls MAKO. Decky LSFG-VK is left installed. Your timestamped backups stay in `~/.local/share/mhwilds-enhancement/backups`.
 
 If the uninstaller cannot find the game, pass `--game-dir PATH`. Use `--dry-run` to see what it would remove.
 

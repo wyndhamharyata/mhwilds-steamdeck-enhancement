@@ -153,6 +153,7 @@ remove_game_files() {
   remove_path "$data/SteamDeckEnhancement.json"
   remove_path "$data/detail_config.json"
   remove_path "$data/culling_plugin_config.txt"
+  remove_path "$data/mako-render-conf.toml"
 
   local log_file
   for log_file in "$data"/ResolutionLog-v*.csv "$data"/ResolutionLog-v*.csv.old; do

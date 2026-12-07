@@ -8,6 +8,7 @@ if settings.ThinGrass == nil then settings.ThinGrass = true end
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
 if settings.FrameGenerationEnabled == nil then settings.FrameGenerationEnabled = true end
+if settings.FrameGenerationProvider == nil then settings.FrameGenerationProvider = "mako" end
 if settings.DynamicResolutionDropCooldownSeconds == nil then settings.DynamicResolutionDropCooldownSeconds = 2.5 end
 if settings.SlowFrameMilliseconds == nil then settings.SlowFrameMilliseconds = 34.0 end
 if settings.DynamicResolutionFloor == nil then settings.DynamicResolutionFloor = "ultraPerformance" end
@@ -54,21 +55,12 @@ local function now()
 end
 
 local function findMakoConfigPath()
-  local candidates = {
-    "Z:\\home\\deck\\.config\\mako-render\\conf.toml",
-    "/home/deck/.config/mako-render/conf.toml",
-  }
+  local file = io.open("mako-render-conf.toml", "r")
+  if not file then return nil end
 
-  for _, path in ipairs(candidates) do
-    local file = io.open(path, "r")
-    if file then
-      file:close()
+  file:close()
 
-      return path
-    end
-  end
-
-  return nil
+  return "mako-render-conf.toml"
 end
 
 local function readTextFile(path)
@@ -81,7 +73,8 @@ local function readTextFile(path)
   return content
 end
 
-local makoConfigPath = findMakoConfigPath()
+local makoConfigPath = nil
+if settings.FrameGenerationProvider == "mako" then makoConfigPath = findMakoConfigPath() end
 
 local function readMakoFrameGeneration()
   if not makoConfigPath or not MakoFrameGeneration then return nil end
@@ -1304,12 +1297,15 @@ re.on_draw_ui(function()
   if changed and not settings.DynamicResolution then restoreUpscalingLevel() end
   if changed then saveSettings() end
 
-  if makoConfigPath and MakoFrameGeneration then
+  local frameGenerationProvider = settings.FrameGenerationProvider or "mako"
+  if frameGenerationProvider == "mako" and makoConfigPath and MakoFrameGeneration then
     local wasFrameGenerationEnabled = settings.FrameGenerationEnabled
     changed, settings.FrameGenerationEnabled = imgui.checkbox("Frame generation (MAKO)", wasFrameGenerationEnabled)
     if changed then applyMakoFrameGeneration(settings.FrameGenerationEnabled, wasFrameGenerationEnabled) end
+  elseif frameGenerationProvider == "lsfg" then
+    imgui.text("Frame generation: LSFG-VK")
   else
-    imgui.text("Frame generation: MAKO toggle unavailable")
+    imgui.text("Frame generation: off")
   end
 
   if makoFrameGenerationError then imgui.text(makoFrameGenerationError) end
