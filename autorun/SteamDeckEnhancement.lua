@@ -5,6 +5,9 @@ local settings = json.load_file("SteamDeckEnhancement.json") or {}
 if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
+if settings.CullAmount == nil then settings.CullAmount = 0 end
+-- sm13_ holds the climbable path vines, which must never be culled.
+if type(settings.CullExempt) ~= "table" then settings.CullExempt = { "sm13_", "Vine", "Liana" } end
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
 if settings.FrameGenerationEnabled == nil then settings.FrameGenerationEnabled = true end
@@ -25,7 +28,6 @@ local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
 end
 
-local DRAW_DISTANCE = 150.0
 local GRASS_CELL_DISTANCE = 100.0
 local GRASS_DENSITY = 0.5
 local STOCK_GRASS_DENSITY = 0.8
@@ -40,11 +42,6 @@ local RESTORE_DELAY = 0.15
 local TURN_RADIANS = 0.003
 local FAR_DISTANCE = 100
 local FAR_UPDATE_EVERY = 8
-
--- REFramework blocks io.open on DLLs, so a failed open means the DLL is loaded.
-local ok, dll = pcall(io.open, "reframework/plugins/object_culling.dll", "rb")
-local hasObjectCullingDll = not ok or dll ~= nil
-if ok and dll then dll:close() end
 
 local sceneManager = sdk.get_native_singleton("via.SceneManager")
 local sceneManagerType = sdk.find_type_definition("via.SceneManager")
@@ -129,7 +126,6 @@ local state = {
   lastMove = 0,
   nextFog = 0,
   lastRenderer = 0,
-  meshIndex = 1,
   grassIndex = 1,
   dirty = false,
   grassDirty = false,
@@ -801,8 +797,45 @@ local function scanFoliage(scene)
   end
 end
 
+local culledNames = {}
+
+local function noteCulledName(name, position, component)
+  if not settings.LogCulledNames then return end
+
+  local material = select(2, pcall(function() return component:call("get_MaterialName") end))
+  if type(material) ~= "string" then material = "" end
+
+  culledNames[#culledNames + 1] = string.format("%s|%s|%.1f,%.1f,%.1f",
+    name, material, position.x, position.y, position.z)
+end
+
+local function writeCulledNames()
+  if not settings.LogCulledNames then return end
+
+  local file = io.open("CulledNames.txt", "w")
+  if not file then return end
+
+  for _, name in ipairs(culledNames) do file:write(name, "\n") end
+  file:close()
+end
+
+local function isCullExempt(name)
+  for _, pattern in ipairs(settings.CullExempt) do
+    if name:find(pattern, 1, true) then return true end
+  end
+
+  return false
+end
+
+-- Props keep the same fate across loads, unlike a list index that changes with load order.
+local function isCullSelected(x, z)
+  local digit = (math.abs(x) + math.abs(z)) * 10 % 1
+
+  return digit * 10 < settings.CullAmount
+end
+
 local function scanMeshes(scene)
-  if hasObjectCullingDll then return end
+  if settings.CullAmount <= 0 then return end
 
   local meshes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Mesh"))
   if not meshes then return end
@@ -813,38 +846,31 @@ local function scanMeshes(scene)
     local name = gameObject and gameObject:call("get_Name") or ""
     local prefix = name:sub(1, 2)
 
-    if (prefix == "sm" or prefix == "Gm" or prefix == "st" or prefix == "Pr") and not isPlayer(gameObject) then
+    local eligible = (prefix == "sm" or prefix == "Gm" or prefix == "st" or prefix == "Pr")
+    if eligible and not isPlayer(gameObject) and not isCullExempt(name) then
       local position = gameObject:call("get_Transform"):call("get_Position")
-      local index = #state.meshes + 1
       local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
       local isTent = name:sub(1, 5) == "Gm100"
-      local culled = not isGrass and not isTent and index % 10 < 7
+      local culled = not (isGrass or isTent) and isCullSelected(position.x, position.z)
       local draw = isTent or component:call("get_DrawDefault")
       component:call("set_DrawDefault", draw and not culled)
-
-      state.meshes[index] = {
-        component = component,
-        x = position.x,
-        y = position.y,
-        z = position.z,
-        draw = draw,
-        hidden = false,
-        culled = culled,
-      }
+      if culled then noteCulledName(name, position, component) end
     end
   end
 end
 
 local function finishScan()
   state.needsScan = false
-  state.dirty, state.grassDirty = true, true
-  state.meshIndex, state.grassIndex = 1, 1
+  state.grassDirty = true
+  state.grassIndex = 1
   state.lastCamera, state.nextFog = nil, now() + 5
+  writeCulledNames()
 end
 
 local function scanScene()
   state.cloud, state.cloudSteps, state.fog = nil, nil, nil
-  state.foliage, state.grass, state.meshes = {}, {}, {}
+  state.foliage, state.grass = {}, {}
+  culledNames = {}
 
   local scene = currentScene()
   if scene then
@@ -865,23 +891,6 @@ end
 local function isHidden(entry, point, radius, margin, field)
   local distance = distanceSquared(entry, point)
   return entry[field] and distance > (radius - margin)^2 or distance > radius^2
-end
-
-local function updateMeshes(cameraPosition)
-  if not state.dirty then return end
-
-  local last = math.min(state.meshIndex + 95, #state.meshes)
-  for index = state.meshIndex, last do
-    local mesh = state.meshes[index]
-    local hidden = isHidden(mesh, cameraPosition, DRAW_DISTANCE, 10, "hidden")
-    if hidden ~= mesh.hidden then
-      mesh.hidden = hidden
-      mesh.component:call("set_DrawDefault", mesh.draw and not hidden and not mesh.culled)
-    end
-  end
-
-  state.dirty = last ~= #state.meshes
-  state.meshIndex = last + 1
 end
 
 local function updateGrass(cameraPosition)
@@ -916,10 +925,6 @@ local function restoreScene()
     foliage.component:call("set_DrawDefault", foliage.draw)
     foliage.component:call("set_AllowDensityCulling", false)
   end
-  for _, mesh in ipairs(state.meshes or {}) do
-    mesh.component:call("set_DrawDefault", mesh.draw)
-    mesh.hidden, mesh.culled = false, false
-  end
 
   state.cloudTurning = false
 end
@@ -950,7 +955,7 @@ local function updateCloudSteps(turning)
 end
 
 local function allChunksUpdated()
-  return state.meshIndex > #state.meshes and state.grassIndex > #state.grass
+  return state.grassIndex > #state.grass
 end
 
 local function markCameraMoved(position)
@@ -961,8 +966,8 @@ local function markCameraMoved(position)
   -- A pass takes many frames. Restarting it on every moved frame would never reach the end of the lists.
   if previous and not allChunksUpdated() then return end
 
-  state.dirty, state.grassDirty = true, true
-  state.meshIndex, state.grassIndex = 1, 1
+  state.grassDirty = true
+  state.grassIndex = 1
   state.lastCamera = { x = position.x, y = position.y, z = position.z }
 end
 
@@ -995,7 +1000,6 @@ re.on_application_entry("WaitForVblank", function()
   local turning = seconds - state.lastMove < RESTORE_DELAY
   updateCloudSteps(turning)
   markCameraMoved(position)
-  updateMeshes(position)
   updateGrass(position)
 
   refreshFog(seconds)
@@ -1226,7 +1230,7 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
 end, function(retval) return retval end)
 
 local function thinEffects(effectContainer)
-  if hasObjectCullingDll or not effectContainer then return end
+  if not effectContainer then return end
 
   local ok, players = pcall(function() return effectContainer:call("getAllPlayers") end)
   if not ok or not players then return end
@@ -1252,8 +1256,6 @@ pcall(sdk.hook, sdk.find_type_definition("via.effect.script.EPVStandard"):get_me
 
     return retval
   end)
-pcall(sdk.hook, sdk.find_type_definition("via.effect.script.CreatedEffectContainer"):get_method("getEPVDataElement"),
-  function(args) thinEffects(sdk.to_managed_object(args[2])) end)
 
 re.on_script_reset(function()
   pcall(restoreScene)

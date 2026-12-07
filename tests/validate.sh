@@ -14,6 +14,14 @@ for path in sorted((root / 'config').glob('*.json')):
 cfg = (root / 'config/SteamDeckEnhancement.json').read_text()
 assert '"KeepPercent": 25' in cfg
 assert '"AnimalKeepPercent": 25' in cfg
+assert '"CullAmount": 0' in cfg
+assert 'sm13_' in cfg
+install = (root / 'install.sh').read_text()
+assert 'culling_dll' not in install
+lua = (root / 'autorun/SteamDeckEnhancement.lua').read_text()
+assert 'settings.CullAmount' in lua
+assert 'if settings.CullAmount <= 0 then return end' in lua
+assert 'settings.CullExempt' in lua
 opti = (root / 'config/OptiScaler.ini').read_text(errors='surrogateescape')
 assert 'FGInput = nofg' in opti
 assert 'FGOutput = nofg' in opti

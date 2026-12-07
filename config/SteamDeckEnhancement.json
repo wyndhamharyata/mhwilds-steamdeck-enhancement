@@ -12,5 +12,11 @@
   "DynamicResolutionOutsideClimbMilliseconds": 35.0,
   "DynamicResolutionCeiling": "maxQuality",
   "DynamicResolutionDropCooldownSeconds": 2.5,
-  "DynamicResolutionClimbCooldownSeconds": 5.0
+  "DynamicResolutionClimbCooldownSeconds": 5.0,
+  "CullAmount": 0,
+  "CullExempt": [
+    "sm13_",
+    "Vine",
+    "Liana"
+  ]
 }

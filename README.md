@@ -29,19 +29,15 @@ When it says done, return to Game Mode and launch the game.
 
 The installer auto-detects LSFG-VK. If it is installed, your existing LSFG-VK setup is used. Otherwise MAKO is installed. Force a choice with `--framegen mako`, `--framegen lsfg`, or `--framegen none`.
 
-## Strongly recommended: Nexus object culling
+## Object culling
 
-One of the key features of this mod is aggressive selective culling. Using the Nexus DLL culler is strongly recommended for more selective culling and better visual coverage. The built-in culler remains available as a fallback. 
+The preset includes a clean-room scenery culler. It needs no third-party plugin and no Nexus download. The installer removes an older Nexus culler if one is present, because two cullers fight over the same objects.
 
-During installation of the script above, it asks for the **More graphics options** ZIP. Drag and drop the zip to the Konsole. Alternatively, you can leave it blank only if you want the built-in fallback (though not very good). 
+Mesh culling is experimental and off by default (`CullAmount: 0`). While it is off, the mod does not scan meshes or change their draw flags.
 
-To install it manually instead:
+To opt in, set `CullAmount` in `reframework/data/SteamDeckEnhancement.json` from `1` (cull a few eligible props) to `10` (cull every eligible prop). Selection uses world position, so a prop keeps the same state across map loads. Names containing `sm13_`, `Vine` or `Liana` are exempt; add more name fragments to `CullExempt` if needed.
 
-1. Download **More graphics options** manually from [Nexus Mods](https://www.nexusmods.com/monsterhunterwilds/mods/816).
-2. From the ZIP, copy `reframework/plugins/object_culling.dll` and `reframework/autorun/More graphics options.lua` into the matching folders in the game directory. Create `plugins` if needed.
-3. Launch the game. In the **More graphics options** REFramework menu, set environmental object culling to **7**. Leave its other graphics overrides disabled so they do not fight this preset.
-
-When `object_culling.dll` is present, the built-in mesh culler turns itself off. 
+To record culled prop names, set `LogCulledNames` to `true`. The next map load writes them to `reframework/data/CulledNames.txt`.
 
 ## In-game controls
 
@@ -70,7 +66,6 @@ Quest targets and useful endemic life are never removed. Changes save immediatel
 ## Options
 
 -`--game-dir PATH` — use a non-default game install path.
--`--more-graphics ZIP` — install the strongly recommended Nexus object culler without prompting.
 -`--framegen mako|lsfg|none` — choose frame generation; default is auto-detect.
 -`--offline` — reuse files already cached by a previous install.
 

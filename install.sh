@@ -11,7 +11,6 @@ WINEDLL_OVERRIDES='WINEDLLOVERRIDES="amdxc64=n,b;dinput8=n,b;dxgi=n,b"'
 LAUNCH=""
 
 IS_DOWNLOAD_ENABLED=1
-MORE_GRAPHICS_ZIP=""
 FRAMEGEN="auto"
 
 print_usage() {
@@ -19,7 +18,6 @@ print_usage() {
 Usage: install.sh [options]
 
   --game-dir DIR       MonsterHunterWilds directory
-  --more-graphics ZIP  Strongly recommended More graphics options Nexus ZIP
   --framegen MODE      mako, lsfg, or none (default: auto)
   --offline            Skip GitHub downloads; use cached files in ~/.local/share/mhwilds-enhancement/cache
   --help               Show this help
@@ -37,10 +35,6 @@ parse_arguments() {
     case "$1" in
       --game-dir)
         GAME_DIR="$2"
-        shift 2
-        ;;
-      --more-graphics)
-        MORE_GRAPHICS_ZIP="$2"
         shift 2
         ;;
       --framegen)
@@ -186,36 +180,9 @@ download_assets() {
   download_file "$cyboman_url" CybomanFSR.7z
 }
 
-install_nexus_culler() {
-  if [ -z "$MORE_GRAPHICS_ZIP" ] && [ -t 1 ]; then
-    printf 'Strongly recommended More graphics options Nexus ZIP (blank to use built-in fallback): ' > /dev/tty
-    read -r MORE_GRAPHICS_ZIP < /dev/tty || true
-  fi
-
-  MORE_GRAPHICS_ZIP="$(python3 "$ROOT/clean-dropped-path.py" "$MORE_GRAPHICS_ZIP")"
-
-  if [ -z "$MORE_GRAPHICS_ZIP" ]; then
-
-    return
-  fi
-
-  [ -f "$MORE_GRAPHICS_ZIP" ] || die "ZIP not found: $MORE_GRAPHICS_ZIP"
-  log "Installing strongly recommended More graphics options culler"
-  rm -rf "$STATE/more-graphics"
-  mkdir -p "$STATE/more-graphics"
-  unzip -q -o "$MORE_GRAPHICS_ZIP" -d "$STATE/more-graphics"
-
-  local culling_dll graphics_lua
-  culling_dll="$(find "$STATE/more-graphics" -path '*/reframework/plugins/object_culling.dll' -print -quit)"
-  graphics_lua="$(find "$STATE/more-graphics" -path '*/reframework/autorun/More graphics options.lua' -print -quit)"
-
-  if [ -z "$culling_dll" ] || [ -z "$graphics_lua" ]; then
-    die "ZIP must contain reframework/plugins/object_culling.dll and reframework/autorun/More graphics options.lua"
-  fi
-
-  cp -f "$culling_dll" "$PLUGINS/object_culling.dll"
-  cp -f "$graphics_lua" "$AUTORUN/More graphics options.lua"
-  python3 "$ROOT/more-graphics-config.py" "$DATA/detail_config.json" "$DATA/culling_plugin_config.txt"
+remove_nexus_culler() {
+  rm -f "$PLUGINS/object_culling.dll" "$AUTORUN/More graphics options.lua"
+  rm -f "$DATA/detail_config.json" "$DATA/culling_plugin_config.txt"
 }
 
 install_reframework() {
@@ -435,7 +402,7 @@ main() {
   check_requirements
   setup_directories
 
-  install_nexus_culler
+  remove_nexus_culler
   download_assets
 
   install_reframework
