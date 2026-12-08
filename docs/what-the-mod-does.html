@@ -7,176 +7,129 @@
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
 
-      body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif;
-        background: #F4F5F7;
-        color: #1F2933;
+      body { background: #F2E8D2; }
+
+      .sheet {
+        position: relative;
+        width: 1200px;
+        padding: 48px 48px 52px;
+        background: #F2E8D2;
+        color: #1C1915;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
       }
 
-      .canvas {
-        display: inline-block;
-        padding: 40px;
-        background: #F4F5F7;
+      .plate {
+        display: block;
+        width: 1104px;
+        height: 420px;
+        overflow: visible;
       }
 
-      .diagram {
-        width: 1120px;
+      .plate text {
+        font: 700 15px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        fill: #1C1915;
       }
 
-      .title {
-        display: flex;
-        align-items: baseline;
-        gap: 14px;
-        margin-bottom: 24px;
-      }
-      .title h1 {
-        font-size: 30px;
-        font-weight: 800;
-        letter-spacing: -0.4px;
-        color: #1F2933;
-      }
-      .title .game {
-        font-size: 14px;
-        font-weight: 600;
-        color: #4A5560;
-        background: #E9ECF0;
-        border: 1.5px solid #D5DAE0;
-        padding: 4px 12px;
-        border-radius: 20px;
-      }
-
-      .bands {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-
-      .band {
-        display: flex;
-        align-items: center;
-        gap: 24px;
-        background: var(--tint);
-        border: 1.5px solid var(--line);
-        border-left: 6px solid var(--accent);
-        border-radius: 14px;
-        padding: 16px 22px;
-      }
-      .band-blue   { --accent: #2E81DA; --tint: #EEF5FD; --line: #C6DDF6; --deep: #0B5CAD; }
-      .band-green  { --accent: #12855B; --tint: #E9F8F1; --line: #B9E6D2; --deep: #0B5E41; }
-      .band-purple { --accent: #7048E8; --tint: #F2EEFD; --line: #D5C8F7; --deep: #4A2BB0; }
-      .band-amber  { --accent: #C07800; --tint: #FDF6E3; --line: #F2DCA0; --deep: #8A5200; }
-      .band-pink   { --accent: #D6336C; --tint: #FDEEF3; --line: #F6C6D7; --deep: #A11E4C; }
-
-      .band-title {
-        width: 236px;
-        flex-shrink: 0;
-        font-size: 19px;
-        font-weight: 800;
-        color: var(--deep);
-        line-height: 1.15;
-      }
-
-      .chips {
-        display: flex;
-        flex-wrap: nowrap;
-        gap: 8px;
-      }
-      .chip {
-        background: #FFFFFF;
-        border: 1.5px solid var(--line);
-        color: var(--deep);
-        font-size: 13px;
-        font-weight: 400;
-        padding: 6px 12px;
-        border-radius: 8px;
-        white-space: nowrap;
-      }
-
-      .outcome {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        background: #1F2933;
-        border-radius: 14px;
-        padding: 18px 8px;
-        margin-top: 24px;
-      }
-      .stat {
-        text-align: center;
-        border-right: 1px solid #3B4652;
-        padding: 0 16px;
-        font-size: 17px;
-        color: #A7B1BC;
-      }
-      .stat:last-child { border-right: none; }
-      .stat strong {
-        font-weight: 800;
-        color: #FFFFFF;
-      }
     </style>
   </head>
   <body>
-    <div class="canvas">
-    <div class="diagram">
-      <div class="title">
-        <h1>Steam Deck Enhancement</h1>
-        <span class="game">Monster Hunter Wilds</span>
-      </div>
+    <div class="sheet">
+      <svg class="plate" viewBox="0 0 1104 420" aria-hidden="true">
+        <defs>
+          <clipPath id="thirdFrame"><rect x="312" y="28" width="792" height="364" rx="14" /></clipPath>
+          <clipPath id="madeFrame"><rect x="276" y="14" width="792" height="392" rx="14" /></clipPath>
+          <clipPath id="frontFrame"><rect width="792" height="420" rx="14" /></clipPath>
+          <clipPath id="renderedPart"><rect y="146" width="516" height="274" /></clipPath>
+          <path id="farDune" d="M0 300Q140 258 300 288T580 276T792 262V420H0Z" />
+          <path id="nearDune" d="M0 366Q220 322 430 352T792 334V420H0Z" />
+          <path id="tuft" d="M0 0l-8 -16M0 0v-21M0 0l8 -16" />
+          <path id="bird" d="M-13 -3q7 -8 13 3q6 -10 13 -3" />
+        </defs>
 
-      <div class="bands">
-        <section class="band band-blue">
-          <div class="band-title">Dynamic resolution</div>
-          <div class="chips">
-            <span class="chip">Watches frame time</span>
-            <span class="chip">Lowers resolution when it slows</span>
-            <span class="chip">Restores it when it speeds up</span>
-            <span class="chip">Shows the current preset</span>
-          </div>
-        </section>
+        <g clip-path="url(#thirdFrame)">
+          <rect x="1040" y="28" width="64" height="364" fill="#DDE7D5" />
+          <path d="M1040 292Q1075 276 1104 284V392H1040Z" fill="#8FA676" />
+          <path d="M1040 344Q1075 332 1104 340V392H1040Z" fill="#6F8A5B" />
+        </g>
+        <rect x="312" y="28" width="792" height="364" rx="14" fill="none" stroke="#1C1915" stroke-width="3" />
 
-        <section class="band band-green">
-          <div class="band-title">Scenery trimming</div>
-          <div class="chips">
-            <span class="chip">Thins grass and repeated props</span>
-            <span class="chip">Trims far-away lights</span>
-            <span class="chip">Keeps vines and paths</span>
-            <span class="chip">Reset on each new area</span>
-          </div>
-        </section>
+        <g clip-path="url(#madeFrame)">
+          <rect x="760" y="14" width="308" height="392" fill="#EFC14A" />
+          <path d="M760 290Q850 252 940 280T1068 266V406H760Z" fill="#C98F22" />
+          <path d="M760 356Q900 322 1068 344V406H760Z" fill="#A9731A" />
+          <g fill="none" stroke="#6B3F0C" stroke-width="3" stroke-linecap="round">
+            <use href="#tuft" x="898" y="318" />
+            <use href="#tuft" x="997" y="392" />
+            <g stroke-opacity="0.55" stroke-dasharray="0.1 6">
+              <use href="#tuft" x="832" y="318" />
+              <use href="#tuft" x="964" y="318" />
+              <use href="#tuft" x="1030" y="318" />
+              <use href="#tuft" x="865" y="392" />
+              <use href="#tuft" x="931" y="392" />
+            </g>
+          </g>
+        </g>
+        <rect x="276" y="14" width="792" height="392" rx="14" fill="none" stroke="#1C1915" stroke-width="3" />
 
-        <section class="band band-purple">
-          <div class="band-title">Graphics settings</div>
-          <div class="chips">
-            <span class="chip">Lighter distant models</span>
-            <span class="chip">Cheaper shadows and fog</span>
-            <span class="chip">Less sky and lighting work</span>
-          </div>
-        </section>
+        <g clip-path="url(#frontFrame)">
+          <rect width="792" height="420" fill="#EFC14A" />
+          <use href="#farDune" fill="#C98F22" />
+          <use href="#nearDune" fill="#A9731A" />
+          <g fill="none" stroke="#6B3F0C" stroke-width="3" stroke-linecap="round">
+            <use href="#tuft" x="634" y="328" />
+            <use href="#tuft" x="535" y="404" />
+            <use href="#tuft" x="733" y="404" />
+            <g stroke-opacity="0.55" stroke-dasharray="0.1 6">
+              <use href="#tuft" x="568" y="328" />
+              <use href="#tuft" x="700" y="328" />
+              <use href="#tuft" x="766" y="328" />
+              <use href="#tuft" x="601" y="404" />
+              <use href="#tuft" x="667" y="404" />
+            </g>
+          </g>
 
-        <section class="band band-amber">
-          <div class="band-title">Creatures</div>
-          <div class="chips">
-            <span class="chip">Fewer background monsters</span>
-            <span class="chip">Quest targets always stay</span>
-            <span class="chip">Boss stays visible</span>
-          </div>
-        </section>
+          <g clip-path="url(#renderedPart)">
+            <rect y="146" width="516" height="274" fill="#DDE7D5" />
+            <circle cx="104" cy="222" r="30" fill="#B04A22" />
+            <use href="#farDune" fill="#8FA676" />
+            <use href="#nearDune" fill="#6F8A5B" />
+            <g fill="none" stroke="#2F4A2A" stroke-width="3" stroke-linecap="round">
+              <use href="#tuft" x="40" y="328" />
+              <use href="#tuft" x="238" y="328" />
+              <use href="#tuft" x="436" y="328" />
+              <use href="#tuft" x="139" y="404" />
+              <use href="#tuft" x="337" y="404" />
+            </g>
+            <g fill="none" stroke="#1C1915" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <use href="#bird" x="236" y="236" />
+              <g stroke-opacity="0.45" stroke-dasharray="0.1 6">
+                <use href="#bird" x="290" y="214" />
+                <use href="#bird" x="346" y="240" />
+                <use href="#bird" x="402" y="218" />
+                <use href="#tuft" x="106" y="328" />
+                <use href="#tuft" x="172" y="328" />
+                <use href="#tuft" x="304" y="328" />
+                <use href="#tuft" x="370" y="328" />
+                <use href="#tuft" x="502" y="328" />
+                <use href="#tuft" x="73" y="404" />
+                <use href="#tuft" x="205" y="404" />
+                <use href="#tuft" x="271" y="404" />
+                <use href="#tuft" x="403" y="404" />
+                <use href="#tuft" x="469" y="404" />
+              </g>
+            </g>
+            <text x="498" y="184" text-anchor="end">Quality 853×480 67%</text>
+          </g>
 
-        <section class="band band-pink">
-          <div class="band-title">Frame generation</div>
-          <div class="chips">
-            <span class="chip">MAKO or LSFG-VK</span>
-            <span class="chip">Smoother motion on screen</span>
-            <span class="chip">Looks like 60 FPS</span>
-          </div>
-        </section>
-      </div>
+          <path d="M0 146H516V420" fill="none" stroke="#1C1915" stroke-width="2.5" stroke-dasharray="9 7" />
+          <g fill="none" stroke="#1C1915" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M534 136.5L768 12" />
+            <path d="M748 12H768L756.8 28.6" />
+          </g>
+        </g>
+        <rect width="792" height="420" rx="14" fill="none" stroke="#1C1915" stroke-width="3" />
+      </svg>
 
-      <div class="outcome">
-        <div class="stat"><strong>Steady 30 FPS</strong></div>
-        <div class="stat"><strong>Sharper image</strong></div>
-        <div class="stat"><strong>Smoother motion</strong></div>
-      </div>
-    </div>
     </div>
   </body>
 </html>
