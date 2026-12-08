@@ -83,8 +83,6 @@ Pass `--game-dir PATH` if the script cannot find the game. Add `--dry-run` to se
 
 ## How it works
 
-![What the mod does](docs/what-the-mod-does.png)
-
 <details>
 <summary>Dynamic resolution</summary>
 
