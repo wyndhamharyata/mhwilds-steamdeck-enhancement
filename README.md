@@ -17,6 +17,7 @@ curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/r
 
 It will download and install all of the necessary components for the mod to work. Including:
 - REFramework
+- REFramework D2D, used by the render-resolution readout
 - OptiScaler
 - MAKO FG, or your existing Decky LSFG-VK
 - cyboman FSR 4.1.2 Lite Lossy upscaler
@@ -50,9 +51,12 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Thin grass | On |
 | Cull repeated props | Off |
 | Dynamic resolution | On |
+| Show render resolution | Off |
 | Frame generation | MAKO toggle when MAKO is used |
 
 Quest targets and useful endemic life are never removed. Changes save immediately. With LSFG-VK, use the Decky plugin to control frame generation; the REFramework menu only shows its status.
+
+`Show render resolution` adds a small readout below the item bar with the active upscaling preset, the internal render resolution and the render scale, for example `Quality  853×480  67%`. It follows dynamic resolution as it changes, and it is off by default. The readout is drawn inside the 16:9 picture, not in the letterbox bars, so LSFG still detects the content area correctly.
 
 ## What the preset does
 

@@ -13,6 +13,7 @@ local loadedDensityCulling, DensityCulling = pcall(require, "DensityCulling")
 if not loadedDensityCulling then DensityCulling = nil end
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
+if settings.ShowRenderResolution == nil then settings.ShowRenderResolution = false end
 if settings.FrameGenerationEnabled == nil then settings.FrameGenerationEnabled = true end
 if settings.FrameGenerationProvider == nil then settings.FrameGenerationProvider = "mako" end
 if settings.DynamicResolutionDropCooldownSeconds == nil then settings.DynamicResolutionDropCooldownSeconds = 2.5 end
@@ -144,6 +145,23 @@ local UPSCALING_LEVEL_BY_NAME = {
   maxQuality = 3,
   ultraQuality = 5,
   dlaa = 6,
+}
+-- Render scale of each upscaling preset, relative to the 16:9 output image.
+local UPSCALING_SCALE_BY_LEVEL = {
+  [4] = 1 / 3,
+  [1] = 0.5,
+  [2] = 0.58,
+  [3] = 2 / 3,
+  [5] = 0.77,
+  [6] = 1.0,
+}
+local UPSCALING_LABEL_BY_LEVEL = {
+  [4] = "Ultra Performance",
+  [1] = "Performance",
+  [2] = "Balanced",
+  [3] = "Quality",
+  [5] = "Ultra Quality",
+  [6] = "DLAA",
 }
 local UPSCALING_WINDOW_FRAMES = 24
 local UPSCALING_MINIMUM_QUIET_FRAMES = 12
@@ -1310,6 +1328,74 @@ if onSceneLoad then
   end)
 end
 
+local OVERLAY_FONT_FAMILY = "Noto Sans Medium"
+local OVERLAY_FONT_SIZE = 14
+local OVERLAY_TEXT_COLOR = 0xF2FFFFFF
+local OVERLAY_SHADOW_COLOR = 0xB3000000
+local OVERLAY_RIGHT_EDGE = 1240
+local OVERLAY_TOP_Y = 738
+local OVERLAY_CHARACTER_WIDTH = 0.55
+local OUTPUT_ASPECT = 9 / 16
+-- The game's HUD text carries a dark outline, which a single offset copy does not read as.
+local OVERLAY_SHADOW_OFFSETS = {
+  { -1, -1 }, { 0, -1 }, { 1, -1 },
+  { -1, 0 },             { 1, 0 },
+  { -1, 1 },  { 0, 1 },  { 1, 1 },
+}
+
+local overlay = {
+  font = nil,
+  renderer = sdk.get_native_singleton("via.render.Renderer"),
+  rendererType = sdk.find_type_definition("via.render.Renderer"),
+}
+
+local function readOutputWidth()
+  if not overlay.renderer then return nil end
+
+  local ok, resolution = pcall(sdk.call_native_func, overlay.renderer, overlay.rendererType, "get_NormalWindowResolution")
+  if not ok or not resolution then return nil end
+
+  return resolution.x
+end
+
+local function drawRenderResolution()
+  if not settings.ShowRenderResolution then return end
+
+  local level = readUpscalingLevel()
+  local scale = level and UPSCALING_SCALE_BY_LEVEL[level]
+  local label = level and UPSCALING_LABEL_BY_LEVEL[level]
+  local outputWidth = readOutputWidth()
+  if not scale or not label or not outputWidth then return end
+
+  local renderWidth = math.floor(outputWidth * scale + 0.5)
+  local renderHeight = math.floor(outputWidth * OUTPUT_ASPECT * scale + 0.5)
+  local text = string.format("%s  %d×%d  %d%%", label, renderWidth, renderHeight, math.floor(scale * 100 + 0.5))
+
+  if not overlay.font then
+    local ok, font = pcall(d2d.Font.new, OVERLAY_FONT_FAMILY, OVERLAY_FONT_SIZE, false, false)
+    if not ok then return end
+
+    overlay.font = font
+  end
+
+  local okMeasure, textWidth = pcall(function() return overlay.font:measure(text) end)
+  if not okMeasure or not textWidth then
+    textWidth = (utf8.len(text) or #text) * OVERLAY_FONT_SIZE * OVERLAY_CHARACTER_WIDTH
+  end
+
+  local x = math.floor(OVERLAY_RIGHT_EDGE - textWidth)
+
+  for _, offset in ipairs(OVERLAY_SHADOW_OFFSETS) do
+    d2d.text(overlay.font, text, x + offset[1], OVERLAY_TOP_Y + offset[2], OVERLAY_SHADOW_COLOR)
+  end
+
+  d2d.text(overlay.font, text, x, OVERLAY_TOP_Y, OVERLAY_TEXT_COLOR)
+end
+
+if d2d and d2d.register then
+  d2d.register(function() end, drawRenderResolution)
+end
+
 re.on_draw_ui(function()
   if not imgui.tree_node("Steam Deck Performance") then return end
 
@@ -1342,6 +1428,9 @@ re.on_draw_ui(function()
 
   changed, settings.DynamicResolution = imgui.checkbox("Dynamic resolution", settings.DynamicResolution)
   if changed and not settings.DynamicResolution then restoreUpscalingLevel() end
+  if changed then saveSettings() end
+
+  changed, settings.ShowRenderResolution = imgui.checkbox("Show render resolution", settings.ShowRenderResolution)
   if changed then saveSettings() end
 
   local frameGenerationProvider = settings.FrameGenerationProvider or "mako"

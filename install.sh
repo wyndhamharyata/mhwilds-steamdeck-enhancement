@@ -167,12 +167,14 @@ download_assets() {
     return
   fi
 
-  local reframework_url optiscaler_url cyboman_url
+  local reframework_url optiscaler_url cyboman_url d2d_url
   reframework_url="$(find_release_asset_url praydog/REFramework-nightly REFramework.zip latest)"
   optiscaler_url="$(find_release_asset_url optiscaler/OptiScaler Optiscaler_0.9.5-final.20261116.7z v0.9.5)"
   cyboman_url="$(find_release_asset_url zgauthier2000/fsr4-shader-performance-overrides fsr4.1.2-igpu-cyboman-rdna2-2026-11-22.7z dll-2026-11-22)"
+  d2d_url="$(find_release_asset_url cursey/reframework-d2d REFramework-D2D.zip latest)"
 
   download_file "$reframework_url" REFramework.zip
+  download_file "$d2d_url" REFramework-D2D.zip
   if [ "$FRAMEGEN" = mako ]; then
     download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.0.0/MAKO-Renderer-v5.0.0-linux.tar.xz" MAKO-Renderer-v5.0.0-linux.tar.xz
   fi
@@ -189,6 +191,13 @@ install_reframework() {
   log "Installing REFramework"
   unzip -p "$CACHE/REFramework.zip" dinput8.dll > "$GAME_DIR/dinput8.dll.tmp"
   mv "$GAME_DIR/dinput8.dll.tmp" "$GAME_DIR/dinput8.dll"
+}
+
+# The render-resolution overlay uses REFramework's Direct2D drawing, which is a separate plugin.
+install_reframework_d2d() {
+  log "Installing REFramework D2D"
+  unzip -o -q "$CACHE/REFramework-D2D.zip" -d "$GAME_DIR"
+  [ -f "$PLUGINS/reframework-d2d.dll" ] || die "reframework-d2d.dll missing from downloaded archive"
 }
 
 install_optiscaler() {
@@ -407,6 +416,7 @@ main() {
   download_assets
 
   install_reframework
+  install_reframework_d2d
   install_optiscaler
   install_cyboman_fsr
   if [ "$FRAMEGEN" = mako ]; then

@@ -16,9 +16,13 @@ assert '"KeepPercent": 25' in cfg
 assert '"AnimalKeepPercent": 25' in cfg
 assert '"CullAmount": 0' in cfg
 assert '"CullEnabled": true' in cfg
+assert '"ShowRenderResolution": false' in cfg
 assert 'sm13_' in cfg
 install = (root / 'install.sh').read_text()
 assert 'culling_dll' not in install
+assert 'REFramework-D2D.zip' in install
+uninstall = (root / 'uninstall.sh').read_text()
+assert 'reframework-d2d.dll' in uninstall
 lua = (root / 'autorun/SteamDeckEnhancement.lua').read_text()
 assert 'settings.CullAmount' in lua
 assert 'settings.CullAmount <= 0' in lua
@@ -26,6 +30,8 @@ assert (root / 'autorun/DensityCulling.lua').exists()
 assert 'settings.CullEnabled' in lua
 assert 'Cull repeated props' in lua
 assert 'settings.CullExempt' in lua
+assert 'Show render resolution' in lua
+assert 'd2d.register' in lua
 opti = (root / 'config/OptiScaler.ini').read_text(errors='surrogateescape')
 assert 'FGInput = nofg' in opti
 assert 'FGOutput = nofg' in opti

@@ -2,6 +2,7 @@
   "KeepPercent": 25,
   "AnimalKeepPercent": 25,
   "DynamicResolution": true,
+  "ShowRenderResolution": false,
   "ResolutionLog": true,
   "FrameGenerationEnabled": true,
   "FrameGenerationProvider": "mako",

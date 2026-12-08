@@ -5,6 +5,7 @@ The installer downloads these components from their official GitHub releases. Th
 | Component | Source | License |
 |---|---|---|
 | REFramework | https://github.com/praydog/REFramework-nightly | MIT |
+| REFramework D2D | https://github.com/cursey/reframework-d2d | MIT |
 | OptiScaler | https://github.com/optiscaler/OptiScaler | See upstream license. Used as an upscaler only. |
 | MAKO Renderer / MAKO FG | https://github.com/eugeniosegala/MAKO | GPL-3.0-or-later |
 | Decky LSFG-VK (optional) | https://github.com/PancakeTAS/lsfg-vk | User-installed and not distributed. Lossless Scaling is a paid Steam app. |
