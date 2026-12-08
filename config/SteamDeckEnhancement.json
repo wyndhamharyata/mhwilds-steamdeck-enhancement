@@ -14,7 +14,7 @@
   "DynamicResolutionCeiling": "maxQuality",
   "DynamicResolutionDropCooldownSeconds": 2.5,
   "DynamicResolutionClimbCooldownSeconds": 5.0,
-  "CullAmount": 0,
+  "CullAmount": 10,
   "CullEnabled": true,
   "CullExempt": [
     "sm13_",

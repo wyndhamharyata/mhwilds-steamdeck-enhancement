@@ -14,7 +14,7 @@ for path in sorted((root / 'config').glob('*.json')):
 cfg = (root / 'config/SteamDeckEnhancement.json').read_text()
 assert '"KeepPercent": 25' in cfg
 assert '"AnimalKeepPercent": 25' in cfg
-assert '"CullAmount": 0' in cfg
+assert '"CullAmount": 10' in cfg
 assert '"CullEnabled": true' in cfg
 assert '"ShowRenderResolution": false' in cfg
 assert 'sm13_' in cfg

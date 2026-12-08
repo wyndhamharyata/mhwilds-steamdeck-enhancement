@@ -5,7 +5,7 @@ local settings = json.load_file("SteamDeckEnhancement.json") or {}
 if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
-if settings.CullAmount == nil then settings.CullAmount = 0 end
+if settings.CullAmount == nil then settings.CullAmount = 10 end
 if settings.CullEnabled == nil then settings.CullEnabled = true end
 -- sm13_ holds the climbable path vines, which must never be culled.
 if type(settings.CullExempt) ~= "table" then settings.CullExempt = { "sm13_", "Vine", "Liana" } end

@@ -34,9 +34,7 @@ The installer auto-detects LSFG-VK. If it is installed, your existing LSFG-VK se
 
 The preset includes a clean-room scenery culler. It needs no third-party plugin and no Nexus download. The installer removes an older Nexus culler if one is present, because two cullers fight over the same objects.
 
-Mesh culling is experimental and off by default (`CullAmount: 0`). While it is off, the mod does not scan meshes or change their draw flags.
-
-To opt in, set `CullAmount` in `reframework/data/SteamDeckEnhancement.json` from `1` (thin 5% of dense clusters) to `10` (thin 50%). Only families with at least five nearby copies are touched, and every cluster keeps at least two copies. Unique props, gimmicks, grass and objects near the world origin are skipped. Names containing `sm13_`, `Vine` or `Liana` are exempt; add more name fragments to `CullExempt` if needed.
+Mesh culling is on by default (`CullAmount: 10`, which thins up to 50% of each dense cluster). Set `CullAmount` in `reframework/data/SteamDeckEnhancement.json` from `1` (thin 5% of dense clusters) to `10` (thin 50%), or `0` to turn it off. Only families with at least five nearby copies are touched, and every cluster keeps at least two copies. Unique props, gimmicks, grass and objects near the world origin are skipped. Names containing `sm13_`, `Vine` or `Liana` are exempt; add more name fragments to `CullExempt` if needed.
 
 To record culled prop names, set `LogCulledNames` to `true`. The next map load writes them to `reframework/data/CulledNames.txt`.
 
@@ -49,7 +47,7 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Small monsters kept (%) | 25 |
 | Wildlife kept (%) | 25 |
 | Thin grass | On |
-| Cull repeated props | Off |
+| Cull repeated props | On |
 | Dynamic resolution | On |
 | Show render resolution | Off |
 | Frame generation | MAKO toggle when MAKO is used |
