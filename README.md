@@ -1,7 +1,7 @@
 # Monster Hunter Wilds: Steam Deck Enhancement
 
 A REFramework Lua mod and a shell installer for Monster Hunter Wilds on the Steam Deck. The goal is to both improve perceptive visual and stability of the FPS, targetting 30 FPS and framegen-ed to 60 FPS. 
-
+| | | |
 |---|---|---|
 | [![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y) | [![Monster Hunter Wilds on Steam Deck vs Lowest preset](https://img.youtube.com/vi/A4y6qX04epY/maxresdefault.jpg)](https://www.youtube.com/watch?v=A4y6qX04epY) | [![Dynamic resolution demo](https://img.youtube.com/vi/sERTwI-hfk8/maxresdefault.jpg)](https://youtu.be/sERTwI-hfk8) |
 
