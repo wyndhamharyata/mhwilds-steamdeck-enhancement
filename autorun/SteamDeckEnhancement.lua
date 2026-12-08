@@ -630,7 +630,7 @@ local function applyRendererProfile()
   local rendererType = sdk.find_type_definition("via.render.Renderer")
 
   sdk.call_native_func(meshRenderer, meshRendererType, "set_LodBias", 1)
-  sdk.call_native_func(speedTree, speedTreeType, "set_LodBias", 3)
+  sdk.call_native_func(speedTree, speedTreeType, "set_LodBias", 2)
   sdk.call_native_func(speedTree, speedTreeType, "set_StreamingMeshMinimumLod", 5)
   sdk.call_native_func(renderer, rendererType, "set_SmallObjectCullingRatio", 24.0)
 
