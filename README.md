@@ -1,6 +1,6 @@
 # Monster Hunter Wilds: Steam Deck Enhancement
 
-A REFramework Lua mod and a shell installer for Monster Hunter Wilds on the Steam Deck. The mod targets 30 FPS.
+A REFramework Lua mod and a shell installer for Monster Hunter Wilds on the Steam Deck. The goal is to both improve perceptive visual and stability of the FPS, targetting 30 FPS and framegen-ed to 60 FPS. 
 
 | | | |
 |---|---|---|
@@ -16,12 +16,12 @@ A REFramework Lua mod and a shell installer for Monster Hunter Wilds on the Stea
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.sh | bash
 ```
 
-The script installs REFramework, REFramework D2D, OptiScaler, the cyboman FSR 4.1.2 Lite Lossy upscaler, and MAKO FG. It uses your existing Decky LSFG-VK when it finds one. It closes Steam to set the Steam launch option. That is expected.
+The script installs REFramework, REFramework D2D, OptiScaler, the cyboman FSR 4.1.2 Lite Lossy upscaler, and MAKO FG, though it uses your existing Decky LSFG-VK when it already installed instead of MAKO.
 
 4. Return to Game Mode.
 5. Launch the game.
 
-The script reads Steam's library folders, so it finds the game on a microSD card. If it cannot find the game, pass the path:
+The script reads Steam's library folders, so it should be able to find the game anywhere in the system, even if the game installed on a microSD card. If it cannot find the game, pass the path like this:
 
 ```sh
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.sh | bash -s -- --game-dir /run/media/deck/CARD/steamapps/common/MonsterHunterWilds
@@ -31,16 +31,15 @@ To pick the frame generator yourself, add `--framegen mako`, `--framegen lsfg` o
 
 ## What changes
 
-| Area | Default | What you see |
+| Area | Default | 
 |---|---|---|
-| Frame rate | 30 FPS target | Steady frames, not swings between 20 and 40 |
-| Dynamic resolution | On | A softer image in heavy fights, sharp again after |
-| Upscaler | FSR 4.1.2 Lite Lossy | Sharper than stock FSR 3 |
-| Frame generation | MAKO, or LSFG-VK when installed | Smoother motion. The game still runs at 30 |
-| Scenery culling | On | Less grass, fewer repeated props. Unique props stay |
-| Small monsters and wildlife | 25% kept | Fewer background creatures. Quest targets stay |
-| Fog and sky | Simplified | Softer fog, simpler sky, same colors |
-| Resolution readout | Off | Shows the preset, the pixels and the scale |
+| Frame rate | 30 FPS target | 
+| Dynamic resolution | On | 
+| Upscaler | FSR 4.1.2 Lite Lossy | 
+| Frame generation | MAKO, or LSFG-VK when installed | 
+| Scenery culling | On | 
+| Small monsters and endemic life | reduce their quantity to just 1/4 (25%). Can be adjusted in game | 
+| Fog and sky | Simplified View |
 
 ## Controls
 
@@ -54,20 +53,18 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Cull repeated props | On |
 | Dynamic resolution | On |
 | Show render resolution | Off |
-| Frame generation | MAKO toggle when MAKO is used |
+| Frame generation | Toggle-able when use MAKO, if you use LSFG, control it via the Decky Plugin |
 
-Each change saves at once. Quest targets and useful endemic life never go.
-
-`Show render resolution` draws a small readout under the item bar. It shows the preset, the internal render resolution and the scale, like `Quality 853×480 67%`. It follows dynamic resolution as it moves.
+`Show render resolution` is an option to draws a small text that contains the preset, internal render resolution and scale of the Upscaling, Ex. `Quality 853×480 67%`. 
 
 ## Frame generation
 
-| Provider | What it needs | How you control it |
+| Provider | Behavior | How to control it |
 |---|---|---|
-| MAKO | This script installs it | The REFramework toggle |
-| LSFG-VK | Decky LSFG-VK and Lossless Scaling, which you install | The Decky plugin. REFramework only shows the status |
+| MAKO | Default options, installed by default | The REFramework toggle |
+| LSFG-VK | Decky LSFG-VK and Lossless Scaling, will be used if it was found during install | The Decky plugin. REFramework only shows the status |
 
-Frame generation adds frames between the real ones. Motion looks smoother. It does not raise real FPS and it does not cut input delay.
+Framegen ONLY smooths the motion. It does not raise real FPS and it does not cut input delay.
 
 ## Options
 
@@ -77,25 +74,17 @@ Frame generation adds frames between the real ones. Motion looks smoother. It do
 
 ## Uninstall
 
-Close the game, then run:
-
-```sh
-./uninstall.sh
-```
-
-If you have no repository:
-
 ```sh
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/uninstall.sh | bash
 ```
 
-The script clears the Steam launch option, removes the mod and its DLLs, unlocks `config.ini` and uninstalls MAKO. Decky LSFG-VK stays. Your timestamped backups stay in `~/.local/share/mhwilds-enhancement/backups`.
+The script reset the Steam launch option, deletes the mod and its related DLLs, allows `config.ini` to be modified (this mod makes config to be read only) and uninstalls MAKO. Decky LSFG-VK doesn't get uninstalled.
 
 Pass `--game-dir PATH` if the script cannot find the game. Add `--dry-run` to see the list of removals.
 
 ## How it works
 
-![What the mod does: the mod draws less, holds 30 FPS, upscales the image and generates frames](docs/what-the-mod-does.png)
+![What the mod does](docs/what-the-mod-does.png)
 
 <details>
 <summary>Dynamic resolution</summary>
