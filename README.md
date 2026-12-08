@@ -86,27 +86,27 @@ Pass `--game-dir PATH` if the script cannot find the game. Add `--dry-run` to se
 <details>
 <summary>Dynamic resolution</summary>
 
-The mod reads the live upscaler level each frame and moves it to stay inside a frame-time budget.
+The mod checks frame time every frame and changes the upscaler level to stay near 30 FPS.
 
-- It takes frame times from a rolling 24-frame window and judges them by the median. One spike cannot trigger a change.
-- It ignores samples taken while the camera turns.
-- In a quest the budget is about 34 ms and the ceiling is `Balanced`. In the field the ceiling is `Max Quality` and it drops later.
-- After each change it measures the real cost of that step. It reverts the step when the cost did not help, then it waits before the next try.
-- It writes every window, drop and climb to `reframework/data/ResolutionLog-v5.csv`, with the medians before and after.
+- It uses the last 24 frames and looks at the median, so one spike doesn't change anything.
+- Frames taken while the camera is turning are ignored.
+- In a quest, the budget is around 34 ms and the highest level is `Balanced`. In the field, it can go up to `Max Quality` and drops later.
+- After a change, it checks if that step actually helped. If it didn't, it goes back and waits before trying again.
+- Every window, drop and climb is written to `reframework/data/ResolutionLog-v5.csv`, with the medians before and after.
 
-| Setting | Value |
-|---|---|
-| Quest floor and ceiling | Ultra Performance and Balanced |
-| Field floor and ceiling | Max Performance and Max Quality |
-| Drop threshold | 34 ms in a quest, 37 ms in the field |
-| Climb bar | 31 ms in a quest, 35 ms in the field |
+| | Quest | Field |
+|---|---|---|
+| Lowest level | Ultra Performance | Max Performance |
+| Highest level | Balanced | Max Quality |
+| Drops resolution at | 34 ms | 37 ms |
+| Raises resolution below | 31 ms | 35 ms |
 
 </details>
 
 <details>
 <summary>Renderer profile</summary>
 
-The mod applies these once per area to engine-wide singletons, not to single objects.
+These are applied once when an area loads. They are engine-wide settings, not per object.
 
 | Target | Change |
 |---|---|
@@ -115,48 +115,48 @@ The mod applies these once per area to engine-wide singletons, not to single obj
 | Shadows | Shadow map 218, filter 0 |
 | Small objects | Culling ratio 24 |
 | Sampling | Texture sampler bias 1.016 |
-| Global illumination | Point cloud minimum LOD 0, base distance 8 m, probes at reduced voxel and radiance resolution |
-| Ground streaming | At most 2 clipmap bakes and 12 page uploads per frame. This spreads the work across frames |
+| Global illumination | Point cloud minimum LOD 0, base distance 8 m, probes use lower voxel and radiance resolution |
+| Ground streaming | At most 2 clipmap bakes and 12 page uploads per frame, so the work is spread across frames |
 | Post-processing | Sharpness 0.431, vignette 2, temporal AA 5, film grain off |
 | Fog | Start 30 m, density 0.65 |
-| Sky | Simplified cloud quality, fewer cloud steps while the camera turns |
+| Sky | Simplified clouds, fewer cloud steps while the camera turns |
 
 </details>
 
 <details>
 <summary>Scene culling</summary>
 
-On each area load the mod walks the scene and thins what is far away or repeated.
+When an area loads, the mod goes through the scene and thins out things that are far away or repeated a lot.
 
-- Grass and foliage: density 0.5 against stock 0.8, no grass shadow casting, and only a few foliage passes stay on. Grass beyond 100 m from the camera stays hidden.
-- Repeated props: the mod groups copies of one prop family into clusters. A cluster needs 5 copies within 15 m. At `CullAmount: 10` each cluster hides up to 50% of its copies and always keeps 2 visible.
-- Exempt: `sm13_` (climbable path vines), `Vine`, `Liana`, grass, the player, and anything within 1 m of the world origin.
-- Lights: the mod turns off time-of-day lights at zero intensity and turns off fill-light shadows. It does not touch monster or effect lights.
+- Grass and foliage: density is 0.5 instead of stock 0.8. Grass doesn't cast shadows and only a few foliage passes stay on. Grass farther than 100 m from the camera stays hidden.
+- Repeated props: copies of the same prop are grouped together. A group needs 5 copies within 15 m. At `CullAmount: 10`, up to 50% of the group is hidden and at least 2 copies always stay visible.
+- Never culled: `sm13_` (climbable path vines), `Vine`, `Liana`, grass, the player, and anything within 1 m of the world origin.
+- Lights: time-of-day lights with zero intensity are turned off, and fill lights don't cast shadows. Monster and effect lights are not touched.
 
-`CullAmount` goes from `1` (hide 5% of a cluster) to `10` (hide 50%). `0` turns culling off. The mod restores every changed draw flag on area change or script reset. With `LogCulledNames` on, the next map load writes the names to `reframework/data/CulledNames.txt`.
+`CullAmount` goes from `1` (hide 5% of a group) to `10` (hide 50%). `0` turns it off. Everything is restored when the area changes or the script resets. If `LogCulledNames` is on, the names are written to `reframework/data/CulledNames.txt` on the next map load.
 
 </details>
 
 <details>
 <summary>Characters and effects</summary>
 
-- The mod keeps a percentage of small monsters and wildlife, per area.
-- It never removes quest targets. It tracks the boss by distance, so the boss survives over background creatures.
-- It thins particle effects: it multiplies the spawn volume ratio of each effect by 0.465.
+- Small monsters and wildlife are reduced to a percentage, per area.
+- Quest targets are never removed. The boss is tracked by distance, so it stays over background creatures.
+- Particle effects are thinned by multiplying the spawn volume ratio by 0.465.
 
 </details>
 
 <details>
 <summary>Frame generation</summary>
 
-The mod toggles MAKO by rewriting its TOML config at `~/.config/mako-render/conf.toml`. It puts the old value back when the write fails. LSFG-VK has no Lua handle, so the mod only reports its state and the Decky plugin does the switching.
+MAKO is toggled by editing its config at `~/.config/mako-render/conf.toml`. If the write fails, the old value is put back. LSFG-VK can't be controlled from Lua, so the mod only shows its state and the switching is done in the Decky plugin.
 
 </details>
 
 <details>
 <summary>Resolution readout</summary>
 
-The overlay reads the upscaling level and the window width. It maps the level to its preset name and scale, then draws the result with REFramework Direct2D: 14 px `Noto Sans Medium`, right-aligned under the item bar, 1 px outline. It sits inside the 16:9 picture, not the letterbox bar, so LSFG still detects the content area.
+This reads the upscaling level and the window width, turns it into the preset name and scale, and draws it with REFramework Direct2D. It's 14 px `Noto Sans Medium`, right-aligned under the item bar, with a 1 px outline. It stays inside the 16:9 picture instead of the letterbox bar, so LSFG can still detect the game area.
 
 </details>
 
