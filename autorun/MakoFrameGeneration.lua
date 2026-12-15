@@ -26,14 +26,14 @@ function MakoFrameGeneration.readEnabled(content)
   return nil
 end
 
-function MakoFrameGeneration.setEnabled(content, enabled)
+function MakoFrameGeneration.setEnabled(content, isEnabled)
   local profile, startIndex, nextIndex = findWildsProfile(content)
   if not profile then return nil end
 
-  local value = enabled and "true" or "false"
-  local updated, count = profile:gsub("frame_generation_enabled%s*=%s*%a+",
+  local value = isEnabled and "true" or "false"
+  local updated, replacementCount = profile:gsub("frame_generation_enabled%s*=%s*%a+",
     "frame_generation_enabled = " .. value, 1)
-  if count == 0 then return nil end
+  if replacementCount == 0 then return nil end
 
   return content:sub(1, startIndex - 1) .. updated .. content:sub(nextIndex)
 end

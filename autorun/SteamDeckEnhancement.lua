@@ -1,16 +1,16 @@
--- Steam Deck Enhancement for Monster Hunter Wilds.
--- Rendering profile measured on Steam Deck.
+-- Steam Deck Enhancement for Monster Hunter Wilds: rendering profile measured on Steam Deck.
 
 local settings = json.load_file("SteamDeckEnhancement.json") or {}
 if settings.KeepPercent == nil then settings.KeepPercent = 25 end
 if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
-if settings.CullAmount == nil then settings.CullAmount = 10 end
+if settings.CullAmount == nil then settings.CullAmount = 14 end
 if settings.CullEnabled == nil then settings.CullEnabled = true end
+if settings.DistantAnimationDecimation == nil then settings.DistantAnimationDecimation = true end
 -- sm13_ holds the climbable path vines, which must never be culled.
 if type(settings.CullExempt) ~= "table" then settings.CullExempt = { "sm13_", "Vine", "Liana" } end
-local loadedDensityCulling, DensityCulling = pcall(require, "DensityCulling")
-if not loadedDensityCulling then DensityCulling = nil end
+local hasDensityCulling, densityCullingModule = pcall(require, "DensityCulling")
+local DensityCulling = hasDensityCulling and densityCullingModule or nil
 if settings.DynamicResolution == nil then settings.DynamicResolution = true end
 if settings.ResolutionLog == nil then settings.ResolutionLog = true end
 if settings.ShowRenderResolution == nil then settings.ShowRenderResolution = false end
@@ -20,38 +20,41 @@ if settings.DynamicResolutionDropCooldownSeconds == nil then settings.DynamicRes
 if settings.SlowFrameMilliseconds == nil then settings.SlowFrameMilliseconds = 34.0 end
 if settings.DynamicResolutionFloor == nil then settings.DynamicResolutionFloor = "ultraPerformance" end
 if settings.DynamicResolutionOutsideFloor == nil then settings.DynamicResolutionOutsideFloor = "maxPerformance" end
-if settings.DynamicResolutionOutsideDropMilliseconds == nil then settings.DynamicResolutionOutsideDropMilliseconds = 37.0 end
-if settings.DynamicResolutionOutsideClimbMilliseconds == nil then settings.DynamicResolutionOutsideClimbMilliseconds = 35.0 end
+if settings.DynamicResolutionOutsideDropMilliseconds == nil then settings.DynamicResolutionOutsideDropMilliseconds = 40.0 end
+if settings.DynamicResolutionOutsideClimbMilliseconds == nil then settings.DynamicResolutionOutsideClimbMilliseconds = 36.0 end
 if settings.DynamicResolutionCeiling == nil then settings.DynamicResolutionCeiling = "maxQuality" end
-if settings.DynamicResolutionClimbCooldownSeconds == nil then settings.DynamicResolutionClimbCooldownSeconds = 5.0 end
+if settings.DynamicResolutionClimbCooldownSeconds == nil then settings.DynamicResolutionClimbCooldownSeconds = 3.0 end
 
-local loadedMakoModule, MakoFrameGeneration = pcall(require, "MakoFrameGeneration")
-if not loadedMakoModule then MakoFrameGeneration = nil end
+local hasMakoModule, makoFrameGenerationModule = pcall(require, "MakoFrameGeneration")
+local MakoFrameGeneration = hasMakoModule and makoFrameGenerationModule or nil
 
 local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
 end
 
-local GRASS_CELL_DISTANCE = 100.0
-local GRASS_DENSITY = 0.5
+local GRASS_HIDE_DISTANCE_METERS = 100.0
+local GRASS_HIDE_MARGIN_METERS = 10.0
+local THIN_GRASS_DENSITY = 0.24
 local STOCK_GRASS_DENSITY = 0.8
-local FOG_START_DISTANCE = 30.0
-local FOG_DENSITY = 0.65
-local CLOUD_STEPS_WHILE_TURNING = 32
+local FOG_START_DISTANCE_METERS = 30.0
+local FOG_DENSITY_RATIO = 0.65
+local CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING = 32
 local SKY_CLOUD_QUALITY_OPTION = 243
 local SKY_CLOUD_QUALITY_SIMPLIFIED = 5
-local SHADOW_RESOLUTION = 218
-local EFFECT_DENSITY = 0.465
-local RESTORE_DELAY = 0.15
-local TURN_RADIANS = 0.003
-local FAR_DISTANCE = 100
-local FAR_UPDATE_EVERY = 8
+local SHADOW_MAP_RESOLUTION_PIXELS = 218
+local EFFECT_SPAWN_RATIO = 0.465
+local RESTORE_DELAY_SECONDS = 0.15
+local TURN_THRESHOLD_RADIANS = 0.003
+local FAR_DISTANCE_METERS = 100
+local FAR_UPDATE_INTERVAL_FRAMES = 8
+local ANIMATION_MID_DISTANCE_METERS = 60
+local ANIMATION_MID_UPDATE_INTERVAL_FRAMES = 3
 
 local sceneManager = sdk.get_native_singleton("via.SceneManager")
 local sceneManagerType = sdk.find_type_definition("via.SceneManager")
 local stopwatch = sdk.find_type_definition("System.Diagnostics.Stopwatch"):get_method("GetTimestamp")
 
-local function now()
+local function readTimestampSeconds()
   return stopwatch:call(nil) / 10000000
 end
 
@@ -77,7 +80,7 @@ end
 local makoConfigPath = nil
 if settings.FrameGenerationProvider == "mako" then makoConfigPath = findMakoConfigPath() end
 
-local function readMakoFrameGeneration()
+local function readMakoFrameGenerationEnabled()
   if not makoConfigPath or not MakoFrameGeneration then return nil end
 
   local content = readTextFile(makoConfigPath)
@@ -86,13 +89,13 @@ local function readMakoFrameGeneration()
   return MakoFrameGeneration.readEnabled(content)
 end
 
-local function writeMakoFrameGeneration(enabled)
+local function writeMakoFrameGenerationEnabled(isEnabled)
   if not makoConfigPath or not MakoFrameGeneration then return false end
 
   local content = readTextFile(makoConfigPath)
   if not content then return false end
 
-  local updated = MakoFrameGeneration.setEnabled(content, enabled)
+  local updated = MakoFrameGeneration.setEnabled(content, isEnabled)
   if not updated then return false end
 
   local file = io.open(makoConfigPath, "w")
@@ -104,35 +107,147 @@ local function writeMakoFrameGeneration(enabled)
   return true
 end
 
-local savedFrameGeneration = readMakoFrameGeneration()
-if savedFrameGeneration ~= nil then settings.FrameGenerationEnabled = savedFrameGeneration end
+local savedFrameGenerationIsEnabled = readMakoFrameGenerationEnabled()
+if savedFrameGenerationIsEnabled ~= nil then settings.FrameGenerationEnabled = savedFrameGenerationIsEnabled end
 local makoFrameGenerationError = nil
 
-local function applyMakoFrameGeneration(enabled, previous)
-  if writeMakoFrameGeneration(enabled) then
+local function applyMakoFrameGenerationEnabled(isEnabled, previousIsEnabled)
+  if writeMakoFrameGenerationEnabled(isEnabled) then
     makoFrameGenerationError = nil
     saveSettings()
 
     return
   end
 
-  settings.FrameGenerationEnabled = previous
+  settings.FrameGenerationEnabled = previousIsEnabled
   makoFrameGenerationError = "Frame generation: could not write MAKO config"
 end
 
-local function currentScene()
+local function readCurrentScene()
   return sdk.call_native_func(sceneManager, sceneManagerType, "get_CurrentScene()")
 end
 
+local DITHER_DISABLED_VALUE = 0.0
+local MESH_COMPONENT_TYPE = sdk.typeof("via.render.Mesh")
+local monsterDitherCatchUp = { isDone = false, nextMeshIndex = 0, meshes = nil }
+
+local function isMonsterResource(resource)
+  local lowerResource = tostring(resource or ""):lower()
+
+  return lowerResource:find("art/model/character/ch90/", 1, true) ~= nil
+    or lowerResource:find("art/model/character/ch91/", 1, true) ~= nil
+end
+
+local function findMaterialVariableIndex(mesh, materialIndex, variableName)
+  local variableCount = mesh:getMaterialVariableNum(materialIndex)
+  if type(variableCount) ~= "number" then return nil end
+
+  for variableIndex = 0, variableCount - 1 do
+    if mesh:getMaterialVariableName(materialIndex, variableIndex) == variableName then
+      return variableIndex
+    end
+  end
+
+  return nil
+end
+
+local function disableMaterialFurDither(mesh, materialIndex)
+  local materialName = tostring(mesh:getMaterialName(materialIndex) or ""):lower()
+  local hasFurOrHair = materialName:find("fur", 1, true) ~= nil or materialName:find("hair", 1, true) ~= nil
+  if not hasFurOrHair then return end
+
+  local variableIndex = findMaterialVariableIndex(mesh, materialIndex, "UseTempDither")
+  if not variableIndex then return end
+
+  local currentValue = mesh:getMaterialFloat(materialIndex, variableIndex)
+  if currentValue ~= DITHER_DISABLED_VALUE then
+    mesh:setMaterialFloat(materialIndex, variableIndex, DITHER_DISABLED_VALUE)
+  end
+end
+
+local function disableMonsterFurDither(mesh)
+  if not mesh then return end
+
+  local resourceHolder = mesh:getMesh()
+  local resource = resourceHolder and resourceHolder:ToString()
+  if not isMonsterResource(resource) then return end
+
+  local materialCount = mesh:get_MaterialNum()
+  if type(materialCount) ~= "number" then return end
+
+  for materialIndex = 0, materialCount - 1 do
+    disableMaterialFurDither(mesh, materialIndex)
+  end
+end
+
+local function applyMonsterDitherToSetting(meshSetting)
+  local gameObject = meshSetting:call("get_GameObject")
+  local mesh = gameObject and gameObject:call("getComponent(System.Type)", MESH_COMPONENT_TYPE)
+  if mesh then disableMonsterFurDither(mesh) end
+end
+
+local function installMonsterDitherHook()
+  local meshSettingType = sdk.find_type_definition("app.MeshSetting")
+  local awakeBefore = meshSettingType and meshSettingType:get_method("doAwakeBefore()")
+  if not awakeBefore then return end
+
+  sdk.hook(awakeBefore, function(args)
+    local isObjectValid, meshSetting = pcall(sdk.to_managed_object, args[2])
+    if not isObjectValid or not meshSetting then return end
+
+    pcall(applyMonsterDitherToSetting, meshSetting)
+  end, function(retval)
+
+    return retval
+  end)
+end
+
+local function findMonsterDitherMeshes()
+  local scene = readCurrentScene()
+  if not scene then return nil end
+
+  local isFound, meshes = pcall(function() return scene:call("findComponents(System.Type)", MESH_COMPONENT_TYPE) end)
+  if not isFound then return nil end
+
+  return meshes
+end
+
+local function updateMonsterDitherCatchUp()
+  if monsterDitherCatchUp.isDone then return end
+
+  if not monsterDitherCatchUp.meshes then
+    monsterDitherCatchUp.meshes = findMonsterDitherMeshes()
+    if not monsterDitherCatchUp.meshes then return end
+    monsterDitherCatchUp.nextMeshIndex = 0
+  end
+
+  local meshes = monsterDitherCatchUp.meshes
+  local lastMeshIndex = meshes:get_size() - 1
+  if monsterDitherCatchUp.nextMeshIndex > lastMeshIndex then
+    monsterDitherCatchUp.isDone = true
+    monsterDitherCatchUp.meshes = nil
+
+    return
+  end
+
+  local batchEndIndex = math.min(monsterDitherCatchUp.nextMeshIndex + 128, lastMeshIndex)
+  for meshIndex = monsterDitherCatchUp.nextMeshIndex, batchEndIndex do
+    pcall(disableMonsterFurDither, meshes:get_element(meshIndex))
+  end
+  monsterDitherCatchUp.nextMeshIndex = batchEndIndex + 1
+end
+
+installMonsterDitherHook()
+re.on_frame(updateMonsterDitherCatchUp)
+
 local state = {
-  needsScan = true,
-  cloudTurning = false,
-  lastMove = 0,
-  nextFog = 0,
-  lastRenderer = 0,
-  grassIndex = 1,
-  dirty = false,
-  grassDirty = false,
+  isScanNeeded = true,
+  isCloudTurning = false,
+  lastMoveSeconds = 0,
+  nextFogSeconds = 0,
+  lastRendererSeconds = 0,
+  grassUpdateIndex = 1,
+  isGrassDirty = false,
   culledMeshes = {},
 }
 
@@ -147,7 +262,7 @@ local UPSCALING_LEVEL_BY_NAME = {
   dlaa = 6,
 }
 -- Render scale of each upscaling preset, relative to the 16:9 output image.
-local UPSCALING_SCALE_BY_LEVEL = {
+local UPSCALING_RENDER_SCALE_BY_LEVEL = {
   [4] = 1 / 3,
   [1] = 0.5,
   [2] = 0.58,
@@ -163,17 +278,17 @@ local UPSCALING_LABEL_BY_LEVEL = {
   [5] = "Ultra Quality",
   [6] = "DLAA",
 }
-local UPSCALING_WINDOW_FRAMES = 24
-local UPSCALING_MINIMUM_QUIET_FRAMES = 12
+local UPSCALING_WINDOW_FRAME_COUNT = 24
+local UPSCALING_MINIMUM_QUIET_FRAME_COUNT = 12
 local UPSCALING_CHECK_SECONDS = 0.4
-local UPSCALING_DROP_CHECKS = 2
-local UPSCALING_OUTSIDE_DROP_CHECKS = 3
-local UPSCALING_CLIMB_CHECKS = 5
-local UPSCALING_OUTSIDE_CLIMB_CHECKS = 3
+local UPSCALING_DROP_CHECK_COUNT = 2
+local UPSCALING_OUTSIDE_DROP_CHECK_COUNT = 3
+local UPSCALING_CLIMB_CHECK_COUNT = 3
+local UPSCALING_OUTSIDE_CLIMB_CHECK_COUNT = 2
 local UPSCALING_TURN_VETO_RADIANS = 0.03
-local UPSCALING_CALM_SECONDS = 0.6
-local UPSCALING_CLIMB_BAR_MILLISECONDS = 31.0
-local UPSCALING_ULTRA_DROP_MILLISECONDS = 35.75
+local UPSCALING_CALM_SECONDS = 0.4
+local UPSCALING_CLIMB_BAR_MILLISECONDS = 33.0
+local UPSCALING_ULTRA_DROP_MILLISECONDS = 40.0
 local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 33.0
 local UPSCALING_MEASUREMENT_SECONDS = 2.5
 local UPSCALING_REVERT_PAUSE_SECONDS = 10
@@ -184,23 +299,23 @@ local UPSCALING_SAMPLE_LIMIT_MILLISECONDS = 250
 local upscaling = {
   interface = nil,
   type = sdk.find_type_definition("via.render.UpscalingInterface"),
-  lastFrame = now(),
+  lastFrameSeconds = readTimestampSeconds(),
   window = {},
-  nextCheck = 0,
-  nextChange = 0,
+  nextCheckSeconds = 0,
+  nextChangeSeconds = 0,
   levelIndex = nil,
   ceilingIndex = nil,
-  commanded = nil,
-  climbChecks = 0,
-  slowChecks = 0,
-  revertsInRow = 0,
-  dropStartedAt = nil,
-  medianBeforeDrop = nil,
+  commandedLevel = nil,
+  climbCheckCount = 0,
+  slowCheckCount = 0,
+  consecutiveRevertCount = 0,
+  dropStartedAtSeconds = nil,
+  medianBeforeDropMilliseconds = nil,
   levelBeforeDrop = nil,
-  pauseUntil = 0,
+  pauseUntilSeconds = 0,
   pauseLevel = nil,
   climbCostMilliseconds = {},
-  inQuest = nil,
+  isInQuest = nil,
 }
 
 local function findUpscalingLevelIndex(value)
@@ -211,19 +326,19 @@ local function findUpscalingLevelIndex(value)
   return nil
 end
 
-local missionState = nil
+local missionManager
 
 local function isPlayingQuest()
-  missionState = missionState or sdk.get_managed_singleton("app.MissionManager")
-  if not missionState then return false end
+  missionManager = missionManager or sdk.get_managed_singleton("app.MissionManager")
+  if not missionManager then return false end
 
-  local ok, value = pcall(function() return missionState:call("get_IsPlayingQuest") end)
+  local isCallSuccessful, value = pcall(function() return missionManager:call("get_IsPlayingQuest") end)
 
-  return ok and value == true
+  return isCallSuccessful and value == true
 end
 
-local function findResolutionCeilingIndex(liveIndex, inQuest)
-  if inQuest then
+local function findResolutionCeilingIndex(liveIndex, isInQuest)
+  if isInQuest then
     return findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME.balanced) or liveIndex
   end
 
@@ -233,8 +348,8 @@ end
 local function readUpscalingLevel()
   if not upscaling.interface then return nil end
 
-  local ok, value = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "get_UpscalingQuality")
-  if not ok or not value then return nil end
+  local isReadable, value = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "get_UpscalingQuality")
+  if not isReadable or not value then return nil end
 
   return tonumber(value)
 end
@@ -268,20 +383,21 @@ local function prepareResolutionLog()
   if not settings.ResolutionLog then return end
 
   local existing = io.open(RESOLUTION_LOG_PATH, "r")
-  local needsHeader = existing == nil
-  local shouldRotate = false
+  local isHeaderNeeded = existing == nil
+  local isRotationDue = false
   if existing then
-    local size = existing:seek("end")
+    local fileSizeBytes = existing:seek("end")
     existing:close()
-    shouldRotate = (size or 0) > RESOLUTION_LOG_LIMIT_BYTES
+    isRotationDue = (fileSizeBytes or 0) > RESOLUTION_LOG_LIMIT_BYTES
   end
 
-  if shouldRotate then
+  if isRotationDue then
     -- Only start a new file if the old one moved; otherwise keep appending rather than lose it.
-    needsHeader = os.rename(RESOLUTION_LOG_PATH, RESOLUTION_LOG_PATH .. ".old") and true or false
+    local didRotate = os.rename(RESOLUTION_LOG_PATH, RESOLUTION_LOG_PATH .. ".old") ~= nil
+    isHeaderNeeded = didRotate
   end
 
-  local file = needsHeader and io.open(RESOLUTION_LOG_PATH, "w") or nil
+  local file = isHeaderNeeded and io.open(RESOLUTION_LOG_PATH, "w") or nil
   if file then
     file:write(table.concat(RESOLUTION_LOG_COLUMNS, ",") .. "\n")
     file:close()
@@ -300,30 +416,30 @@ end
 prepareResolutionLog()
 
 local resolutionLog = {
-  last = now(),
-  nextWrite = 0,
-  switches = 0,
+  lastFrameSeconds = readTimestampSeconds(),
+  nextWriteSeconds = 0,
+  switchCount = 0,
   samples = {},
-  frames = 0,
-  turnFrames = 0,
+  frameCount = 0,
+  turnFrameCount = 0,
   level = nil,
   windowLevel = nil,
-  mixedLevel = false,
+  hasMixedLevel = false,
 }
 
 local function resetUpscalingWindow()
   upscaling.window = {}
-  upscaling.climbChecks = 0
-  upscaling.slowChecks = 0
+  upscaling.climbCheckCount = 0
+  upscaling.slowCheckCount = 0
 end
 
 local function commandUpscalingLevel(index, cooldownSeconds)
-  local ok = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[index])
-  if not ok then return false end
+  local isCommanded = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[index])
+  if not isCommanded then return false end
 
   upscaling.levelIndex = index
-  upscaling.commanded = UPSCALING_LEVELS[index]
-  upscaling.nextChange = now() + (cooldownSeconds or settings.DynamicResolutionClimbCooldownSeconds)
+  upscaling.commandedLevel = UPSCALING_LEVELS[index]
+  upscaling.nextChangeSeconds = readTimestampSeconds() + cooldownSeconds
   resetUpscalingWindow()
 
   return true
@@ -333,29 +449,29 @@ local function restoreUpscalingLevel()
   local ceilingIndex = upscaling.ceilingIndex
   if not ceilingIndex or not upscaling.interface then return end
 
-  local ok = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[ceilingIndex])
-  if not ok then return end
+  local isRestored = pcall(sdk.call_native_func, upscaling.interface, upscaling.type, "set_UpscalingQuality", UPSCALING_LEVELS[ceilingIndex])
+  if not isRestored then return end
 
   upscaling.levelIndex = ceilingIndex
-  upscaling.commanded = nil
+  upscaling.commandedLevelLevel = nil
   resetUpscalingWindow()
 end
 
 local function findQuietWindowMedian()
   local values = {}
   for _, entry in ipairs(upscaling.window) do
-    if not entry.turn then table.insert(values, entry.milliseconds) end
+    if not entry.isTurn then table.insert(values, entry.milliseconds) end
   end
 
-  if #values < UPSCALING_MINIMUM_QUIET_FRAMES then return nil end
+  if #values < UPSCALING_MINIMUM_QUIET_FRAME_COUNT then return nil end
 
   table.sort(values)
 
   return values[math.floor(#values * 0.5) + 1]
 end
 
-local function finishDropMeasurement(timestamp, quietMedianMilliseconds)
-  local gainMilliseconds = upscaling.medianBeforeDrop - quietMedianMilliseconds
+local function finishDropMeasurement(timestampSeconds, quietMedianMilliseconds)
+  local gainMilliseconds = upscaling.medianBeforeDropMilliseconds - quietMedianMilliseconds
   local currentLevel = readUpscalingLevel()
 
   logResolutionRow({
@@ -365,66 +481,68 @@ local function finishDropMeasurement(timestamp, quietMedianMilliseconds)
     fromLevel = upscaling.levelBeforeDrop,
     toLevel = currentLevel,
     level = currentLevel,
-    medianBefore = string.format("%.2f", upscaling.medianBeforeDrop),
+    medianBefore = string.format("%.2f", upscaling.medianBeforeDropMilliseconds),
     medianAfter = string.format("%.2f", quietMedianMilliseconds),
     gain = string.format("%.2f", gainMilliseconds),
   })
 
-  upscaling.dropStartedAt = nil
+  upscaling.dropStartedAtSeconds = nil
 
   if gainMilliseconds >= 0 then
-    upscaling.revertsInRow = 0
+    upscaling.consecutiveRevertCount = 0
     upscaling.climbCostMilliseconds[upscaling.levelIndex] = math.min(gainMilliseconds, UPSCALING_MAXIMUM_CLIMB_COST_MILLISECONDS)
 
     return
   end
 
-  upscaling.revertsInRow = upscaling.revertsInRow + 1
-  if upscaling.revertsInRow < 2 then return end
+  upscaling.consecutiveRevertCount = upscaling.consecutiveRevertCount + 1
+  if upscaling.consecutiveRevertCount < 2 then return end
 
-  upscaling.revertsInRow = 0
-  upscaling.pauseUntil = timestamp + UPSCALING_REVERT_PAUSE_SECONDS
+  upscaling.consecutiveRevertCount = 0
+  upscaling.pauseUntilSeconds = timestampSeconds + UPSCALING_REVERT_PAUSE_SECONDS
   upscaling.pauseLevel = upscaling.levelIndex
   if upscaling.levelIndex < upscaling.ceilingIndex then
-    commandUpscalingLevel(upscaling.levelIndex + 1)
+    commandUpscalingLevel(upscaling.levelIndex + 1, settings.DynamicResolutionClimbCooldownSeconds)
   end
 end
 
-local function synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
-  local ceilingIndex = findResolutionCeilingIndex(liveIndex, inQuest)
-  local hasQuestChanged = inQuest ~= upscaling.inQuest
+local function synchronizeUpscalingContext(isInQuest, liveValue, liveIndex)
+  local ceilingIndex = findResolutionCeilingIndex(liveIndex, isInQuest)
+  local hasQuestChanged = isInQuest ~= upscaling.isInQuest
 
   if hasQuestChanged then
-    upscaling.inQuest = inQuest
+    upscaling.isInQuest = isInQuest
     upscaling.ceilingIndex = ceilingIndex
     upscaling.levelIndex = liveIndex
-    upscaling.pauseUntil = 0
+    upscaling.pauseUntilSeconds = 0
     upscaling.pauseLevel = nil
     upscaling.climbCostMilliseconds = {}
-    upscaling.revertsInRow = 0
-    upscaling.dropStartedAt = nil
+    upscaling.consecutiveRevertCount = 0
+    upscaling.dropStartedAtSeconds = nil
     resetUpscalingWindow()
   end
 
-  local shouldRestoreQuality = hasQuestChanged and not inQuest and liveIndex ~= ceilingIndex
-  if shouldRestoreQuality then commandUpscalingLevel(ceilingIndex) end
+  local shouldRestoreQuality = hasQuestChanged and not isInQuest and liveIndex ~= ceilingIndex
+  if shouldRestoreQuality then
+    commandUpscalingLevel(ceilingIndex, settings.DynamicResolutionClimbCooldownSeconds)
+  end
   if hasQuestChanged then return nil end
 
   upscaling.ceilingIndex = ceilingIndex
 
   local maximumQualityIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME.maxQuality) or ceilingIndex
-  local shouldLowerAboveQuality = not upscaling.commanded and liveIndex > maximumQualityIndex
+  local shouldLowerAboveQuality = not upscaling.commandedLevel and liveIndex > maximumQualityIndex
   if shouldLowerAboveQuality then
-    commandUpscalingLevel(maximumQualityIndex)
+    commandUpscalingLevel(maximumQualityIndex, settings.DynamicResolutionClimbCooldownSeconds)
 
     return nil
   end
 
-  local hasUnexpectedLevel = upscaling.commanded and liveValue ~= upscaling.commanded
-  local hasManualLevelChange = not upscaling.commanded and liveIndex ~= upscaling.levelIndex
+  local hasUnexpectedLevel = upscaling.commandedLevel ~= nil and liveValue ~= upscaling.commandedLevel
+  local hasManualLevelChange = not upscaling.commandedLevel and liveIndex ~= upscaling.levelIndex
   if hasUnexpectedLevel or hasManualLevelChange then
     upscaling.levelIndex = liveIndex
-    upscaling.commanded = nil
+    upscaling.commandedLevelLevel = nil
     resetUpscalingWindow()
 
     return nil
@@ -433,73 +551,86 @@ local function synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
   return ceilingIndex
 end
 
-local function climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceilingIndex, inQuest)
+local function climbUpscalingIfReady(timestampSeconds, quietMedianMilliseconds, ceilingIndex, isInQuest)
   local climbCostMilliseconds = upscaling.climbCostMilliseconds[upscaling.levelIndex]
     or UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS
-  local isCalm = timestamp - state.lastMove > UPSCALING_CALM_SECONDS
-  local climbCheckCount = inQuest and UPSCALING_CLIMB_CHECKS or UPSCALING_OUTSIDE_CLIMB_CHECKS
+  local isCalm = timestampSeconds - state.lastMoveSeconds > UPSCALING_CALM_SECONDS
+  local requiredClimbCheckCount = isInQuest and UPSCALING_CLIMB_CHECK_COUNT or UPSCALING_OUTSIDE_CLIMB_CHECK_COUNT
   local climbBarMilliseconds = settings.DynamicResolutionOutsideClimbMilliseconds
-  if inQuest then climbBarMilliseconds = UPSCALING_CLIMB_BAR_MILLISECONDS end
+  if isInQuest then climbBarMilliseconds = UPSCALING_CLIMB_BAR_MILLISECONDS end
 
   local isAtUltraPerformance = UPSCALING_LEVELS[upscaling.levelIndex] == UPSCALING_LEVEL_BY_NAME.ultraPerformance
-  if inQuest and isAtUltraPerformance then climbBarMilliseconds = UPSCALING_ULTRA_CLIMB_MILLISECONDS end
+  local isUltraPerformanceClimb = isInQuest and isAtUltraPerformance
+  if isUltraPerformanceClimb then climbBarMilliseconds = UPSCALING_ULTRA_CLIMB_MILLISECONDS end
 
   local canClimb = quietMedianMilliseconds + climbCostMilliseconds < climbBarMilliseconds
     and isCalm and upscaling.levelIndex < ceilingIndex
   if not canClimb then
-    upscaling.climbChecks = 0
+    upscaling.climbCheckCount = 0
 
     return false
   end
 
-  upscaling.climbChecks = upscaling.climbChecks + 1
-  if upscaling.climbChecks >= climbCheckCount then
-    upscaling.climbChecks = 0
-    commandUpscalingLevel(upscaling.levelIndex + 1)
+  upscaling.climbCheckCount = upscaling.climbCheckCount + 1
+  if upscaling.climbCheckCount >= requiredClimbCheckCount then
+    upscaling.climbCheckCount = 0
+    commandUpscalingLevel(upscaling.levelIndex + 1, settings.DynamicResolutionClimbCooldownSeconds)
   end
 
   return true
 end
 
-local function dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIndex, inQuest)
+local function dropUpscalingIfNeeded(timestampSeconds, quietMedianMilliseconds, floorIndex, isInQuest)
   local dropBarMilliseconds = settings.DynamicResolutionOutsideDropMilliseconds
-  local dropCheckCount = UPSCALING_OUTSIDE_DROP_CHECKS
-  if inQuest then
+  local requiredDropCheckCount = UPSCALING_OUTSIDE_DROP_CHECK_COUNT
+  if isInQuest then
     dropBarMilliseconds = settings.SlowFrameMilliseconds
-    dropCheckCount = UPSCALING_DROP_CHECKS
+    requiredDropCheckCount = UPSCALING_DROP_CHECK_COUNT
   end
 
   local nextLevel = UPSCALING_LEVELS[upscaling.levelIndex - 1]
-  local isDroppingToUltraPerformance = inQuest and nextLevel == UPSCALING_LEVEL_BY_NAME.ultraPerformance
+  local isDroppingToUltraPerformance = isInQuest and nextLevel == UPSCALING_LEVEL_BY_NAME.ultraPerformance
   if isDroppingToUltraPerformance then dropBarMilliseconds = UPSCALING_ULTRA_DROP_MILLISECONDS end
 
   if quietMedianMilliseconds > dropBarMilliseconds then
-    upscaling.slowChecks = upscaling.slowChecks + 1
+    upscaling.slowCheckCount = upscaling.slowCheckCount + 1
   else
-    upscaling.slowChecks = math.max(0, upscaling.slowChecks - 1)
+    upscaling.slowCheckCount = math.max(0, upscaling.slowCheckCount - 1)
   end
 
-  if upscaling.slowChecks < dropCheckCount then return end
+  if upscaling.slowCheckCount < requiredDropCheckCount then return end
   if upscaling.levelIndex <= floorIndex then return end
-  if timestamp < upscaling.pauseUntil and upscaling.pauseLevel == upscaling.levelIndex then return end
+  local isPausedAtLevel = timestampSeconds < upscaling.pauseUntilSeconds and upscaling.pauseLevel == upscaling.levelIndex
+  if isPausedAtLevel then return end
 
   local beforeLevel = upscaling.levelIndex
-  local didCommand = commandUpscalingLevel(beforeLevel - 1, settings.DynamicResolutionDropCooldownSeconds)
-  if not didCommand then return end
+  local isDropCommanded = commandUpscalingLevel(beforeLevel - 1, settings.DynamicResolutionDropCooldownSeconds)
+  if not isDropCommanded then return end
 
-  upscaling.dropStartedAt = timestamp
-  upscaling.medianBeforeDrop = quietMedianMilliseconds
+  upscaling.dropStartedAtSeconds = timestampSeconds
+  upscaling.medianBeforeDropMilliseconds = quietMedianMilliseconds
   upscaling.levelBeforeDrop = UPSCALING_LEVELS[beforeLevel]
 end
 
-local function recordUpscalingSample(timestamp)
-  local frameMilliseconds = (timestamp - upscaling.lastFrame) * 1000
-  upscaling.lastFrame = timestamp
+local function recordUpscalingSample(timestampSeconds)
+  local frameMilliseconds = (timestampSeconds - upscaling.lastFrameSeconds) * 1000
+  upscaling.lastFrameSeconds = timestampSeconds
   if frameMilliseconds <= 0 or frameMilliseconds >= UPSCALING_SAMPLE_LIMIT_MILLISECONDS then return false end
 
-  local isTurning = (state.turnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
-  table.insert(upscaling.window, { milliseconds = frameMilliseconds, turn = isTurning })
-  if #upscaling.window > UPSCALING_WINDOW_FRAMES then table.remove(upscaling.window, 1) end
+  local isTurning = (state.cameraTurnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
+  table.insert(upscaling.window, { milliseconds = frameMilliseconds, isTurn = isTurning })
+  if #upscaling.window > UPSCALING_WINDOW_FRAME_COUNT then table.remove(upscaling.window, 1) end
+
+  return true
+end
+
+local function finishDropIfReady(timestampSeconds, quietMedianMilliseconds)
+  if not upscaling.dropStartedAtSeconds then return false end
+
+  local hasMeasuredLongEnough = timestampSeconds - upscaling.dropStartedAtSeconds >= UPSCALING_MEASUREMENT_SECONDS
+  if not hasMeasuredLongEnough then return true end
+
+  finishDropMeasurement(timestampSeconds, quietMedianMilliseconds)
 
   return true
 end
@@ -510,11 +641,11 @@ local function updateDynamicResolution()
   upscaling.interface = upscaling.interface or sdk.get_native_singleton("via.render.UpscalingInterface")
   if not upscaling.interface then return end
 
-  local timestamp = now()
-  if not recordUpscalingSample(timestamp) then return end
+  local timestampSeconds = readTimestampSeconds()
+  if not recordUpscalingSample(timestampSeconds) then return end
 
-  if timestamp < upscaling.nextCheck then return end
-  upscaling.nextCheck = timestamp + UPSCALING_CHECK_SECONDS
+  if timestampSeconds < upscaling.nextCheckSeconds then return end
+  upscaling.nextCheckSeconds = timestampSeconds + UPSCALING_CHECK_SECONDS
 
   local quietMedianMilliseconds = findQuietWindowMedian()
   if not quietMedianMilliseconds then return end
@@ -523,102 +654,104 @@ local function updateDynamicResolution()
   local liveIndex = findUpscalingLevelIndex(liveValue)
   if not liveIndex then return end
 
-  local inQuest = isPlayingQuest()
-  local ceilingIndex = synchronizeUpscalingContext(inQuest, liveValue, liveIndex)
+  local isInQuest = isPlayingQuest()
+  local ceilingIndex = synchronizeUpscalingContext(isInQuest, liveValue, liveIndex)
   if not ceilingIndex then return end
 
-  local floorName = inQuest and settings.DynamicResolutionFloor or settings.DynamicResolutionOutsideFloor
-  if not inQuest and floorName == "ultraPerformance" then floorName = "maxPerformance" end
+  local floorName = isInQuest and settings.DynamicResolutionFloor or settings.DynamicResolutionOutsideFloor
+  local isOutsideUltraPerformance = not isInQuest and floorName == "ultraPerformance"
+  if isOutsideUltraPerformance then floorName = "maxPerformance" end
   local floorIndex = findUpscalingLevelIndex(UPSCALING_LEVEL_BY_NAME[floorName]) or ceilingIndex
 
-  if upscaling.dropStartedAt then
-    if timestamp - upscaling.dropStartedAt < UPSCALING_MEASUREMENT_SECONDS then return end
+  if finishDropIfReady(timestampSeconds, quietMedianMilliseconds) then return end
 
-    finishDropMeasurement(timestamp, quietMedianMilliseconds)
+  if timestampSeconds < upscaling.nextChangeSeconds then return end
+  if climbUpscalingIfReady(timestampSeconds, quietMedianMilliseconds, ceilingIndex, isInQuest) then return end
 
-    return
-  end
-
-  if timestamp < upscaling.nextChange then return end
-  if climbUpscalingIfReady(timestamp, quietMedianMilliseconds, ceilingIndex, inQuest) then return end
-
-  dropUpscalingIfNeeded(timestamp, quietMedianMilliseconds, floorIndex, inQuest)
+  dropUpscalingIfNeeded(timestampSeconds, quietMedianMilliseconds, floorIndex, isInQuest)
 end
 
 re.on_frame(updateDynamicResolution)
 
-re.on_frame(function()
-  if not settings.ResolutionLog then return end
-
-  local timestamp = now()
-  local frameMilliseconds = (timestamp - resolutionLog.last) * 1000
-  resolutionLog.last = timestamp
+local function recordResolutionSample(timestampSeconds)
+  local frameMilliseconds = (timestampSeconds - resolutionLog.lastFrameSeconds) * 1000
+  resolutionLog.lastFrameSeconds = timestampSeconds
 
   local isUsableSample = frameMilliseconds > 0 and frameMilliseconds < 400
-  local isTurning = (state.turnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
-  if isUsableSample and isTurning then resolutionLog.turnFrames = resolutionLog.turnFrames + 1 end
+  local isTurning = (state.cameraTurnRadians or 0) > UPSCALING_TURN_VETO_RADIANS
+  if isUsableSample and isTurning then resolutionLog.turnFrameCount = resolutionLog.turnFrameCount + 1 end
 
   if isUsableSample then
     table.insert(resolutionLog.samples, frameMilliseconds)
-    resolutionLog.frames = resolutionLog.frames + 1
+    resolutionLog.frameCount = resolutionLog.frameCount + 1
   end
 
   local level = readUpscalingLevel()
   if resolutionLog.windowLevel == nil then resolutionLog.windowLevel = level end
-  if level ~= resolutionLog.windowLevel then resolutionLog.mixedLevel = true end
+  if level ~= resolutionLog.windowLevel then resolutionLog.hasMixedLevel = true end
 
   local hasLevelChanged = level ~= resolutionLog.level
-  if hasLevelChanged and resolutionLog.level ~= nil then resolutionLog.switches = resolutionLog.switches + 1 end
+  if hasLevelChanged and resolutionLog.level ~= nil then resolutionLog.switchCount = resolutionLog.switchCount + 1 end
   if hasLevelChanged then resolutionLog.level = level end
+end
 
-  if timestamp < resolutionLog.nextWrite then return end
+local function writeResolutionWindow(timestampSeconds)
+  if timestampSeconds < resolutionLog.nextWriteSeconds then return end
 
-  resolutionLog.nextWrite = timestamp + RESOLUTION_LOG_SECONDS
+  resolutionLog.nextWriteSeconds = timestampSeconds + RESOLUTION_LOG_SECONDS
   local samples = resolutionLog.samples
-  local switches = resolutionLog.switches
-  local frames = resolutionLog.frames
-  local turnFrames = resolutionLog.turnFrames
+  local switchCount = resolutionLog.switchCount
+  local frameCount = resolutionLog.frameCount
+  local turnFrameCount = resolutionLog.turnFrameCount
   local windowLevel = resolutionLog.windowLevel
-  local mixedLevel = resolutionLog.mixedLevel
+  local hasMixedLevel = resolutionLog.hasMixedLevel
 
   resolutionLog.samples = {}
-  resolutionLog.switches = 0
-  resolutionLog.frames = 0
-  resolutionLog.turnFrames = 0
+  resolutionLog.switchCount = 0
+  resolutionLog.frameCount = 0
+  resolutionLog.turnFrameCount = 0
   resolutionLog.windowLevel = nil
-  resolutionLog.mixedLevel = false
+  resolutionLog.hasMixedLevel = false
 
   if #samples < 10 then return end
 
   table.sort(samples)
-  local count = #samples
-  local missedFrames = 0
+  local sampleCount = #samples
+  local missedFrameCount = 0
   for _, value in ipairs(samples) do
-    if value > 33.333 then missedFrames = missedFrames + 1 end
+    if value > 33.333 then missedFrameCount = missedFrameCount + 1 end
   end
 
   logResolutionRow({
     kind = "window",
     time = os.date("%Y-%m-%dT%H:%M:%S"),
     quest = isPlayingQuest(),
-    level = mixedLevel and "mixed" or windowLevel,
-    median = string.format("%.2f", samples[math.floor(count * 0.5)]),
-    p90 = string.format("%.2f", samples[math.floor(count * 0.9)]),
-    missed30 = string.format("%.1f", missedFrames / count * 100),
-    frames = frames,
-    switches = switches,
-    turnPercent = frames > 0 and string.format("%.1f", turnFrames / frames * 100) or "",
+    level = hasMixedLevel and "mixed" or windowLevel,
+    median = string.format("%.2f", samples[math.floor(sampleCount * 0.5)]),
+    p90 = string.format("%.2f", samples[math.floor(sampleCount * 0.9)]),
+    missed30 = string.format("%.1f", missedFrameCount / sampleCount * 100),
+    frames = frameCount,
+    switches = switchCount,
+    turnPercent = frameCount > 0 and string.format("%.1f", turnFrameCount / frameCount * 100) or "",
   })
+end
+
+re.on_frame(function()
+  if not settings.ResolutionLog then return end
+
+  local timestampSeconds = readTimestampSeconds()
+  recordResolutionSample(timestampSeconds)
+  writeResolutionWindow(timestampSeconds)
 end)
 
-local foliageFlags = {
+local FOLIAGE_FLAGS = {
   "DrawShadowCast",
   "DrawFarCascadeShadowCast",
   "DrawSignedDistanceField",
   "DrawVoxelize",
   "DrawEnvmap",
 }
-local enabledFoliagePasses = {
+local ENABLED_FOLIAGE_PASSES = {
   DrawShadowCast = true,
   DrawFarCascadeShadowCast = false,
   DrawSignedDistanceField = true,
@@ -626,17 +759,49 @@ local enabledFoliagePasses = {
   DrawEnvmap = false,
 }
 
-local postFx = { ready = false }
+local postFx = { isReady = false }
 
 local function applyPostFx()
-  if not postFx.ready then return end
+  if not postFx.isReady then return end
 
   postFx.tone:call("setVignetting", 2)
-  postFx.tone:call("setTemporalAA", 5)
+  -- TAA and jitter keep the FSR 4 image solid, as the NS2 preset does.
+  postFx.tone:call("setTemporalAA", 1)
   postFx.tone:call("setTemporalAAAlgorithm", 1)
-  postFx.tone:call("setTemporalJitterScale", 0)
+  postFx.tone:call("set_TemporalJitterScale", 1.0)
   postFx.tone:call("set_Sharpness", 0.431)
   postFx.post:call("get_FilmGrain"):call("set_BlendRate", 0)
+  if postFx.bloom then postFx.bloom:call("set_Enabled", false) end
+end
+
+-- Switch 2 protection rows: near objects keep finer mips and LODs than the PC rows.
+local STREAMING_PROTECTION_BY_RANGE_METERS = {
+  [10] = { mipLevel = 1, lodLevel = 1 },
+  [20] = { mipLevel = 2, lodLevel = 2 },
+  [30] = { mipLevel = 2, lodLevel = 2 },
+}
+
+local function applyStreamingProtectionEntry(entry)
+  local isRangeReadable, rangeMeters = pcall(function() return entry:get_field("_Range") end)
+  if not isRangeReadable or not rangeMeters then return end
+
+  local protection = STREAMING_PROTECTION_BY_RANGE_METERS[math.floor(rangeMeters + 0.5)]
+  if not protection then return end
+
+  entry:set_field("_MipLevel", protection.mipLevel)
+  entry:set_field("_LodLevel", protection.lodLevel)
+end
+
+local function applyStreamingProtection(protectData)
+  if not protectData then return end
+
+  local isReadable, entryCount = pcall(function() return protectData:get_size() end)
+  if not isReadable or not entryCount then return end
+
+  for index = 0, entryCount - 1 do
+    local isEntryReadable, entry = pcall(function() return protectData:get_element(index) end)
+    if isEntryReadable and entry then applyStreamingProtectionEntry(entry) end
+  end
 end
 
 local function applyRendererProfile()
@@ -654,36 +819,45 @@ local function applyRendererProfile()
 
   local lightRenderer = sdk.get_native_singleton("via.render.LightRenderer")
   local lightRendererType = sdk.find_type_definition("via.render.LightRenderer")
-  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", SHADOW_RESOLUTION)
+  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", SHADOW_MAP_RESOLUTION_PIXELS)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowFilter", 0)
+  sdk.call_native_func(lightRenderer, lightRendererType, "set_ContactShadowThickness", 0.0)
 
   local foliageManager = sdk.get_native_singleton("via.landscape.FoliageManager")
   local foliageManagerType = sdk.find_type_definition("via.landscape.FoliageManager")
-  sdk.call_native_func(foliageManager, foliageManagerType, "set_GlobalDensity", settings.ThinGrass and GRASS_DENSITY or STOCK_GRASS_DENSITY)
+  local grassDensity = settings.ThinGrass and THIN_GRASS_DENSITY or STOCK_GRASS_DENSITY
+  sdk.call_native_func(foliageManager, foliageManagerType, "set_GlobalDensity", grassDensity)
 
   local sampler = sdk.get_native_singleton("via.render.Sampler")
   local samplerType = sdk.find_type_definition("via.render.Sampler")
   sdk.call_native_func(sampler, samplerType, "set_Bias", 1.016)
+
+  local streamingManager = sdk.get_managed_singleton("app.AppStreamingControllerManager")
+  local platformData = streamingManager and streamingManager:get_field("_PlatformData")
+  if platformData then
+    applyStreamingProtection(platformData:get_field("_ProtectData"))
+    applyStreamingProtection(platformData:get_field("_ProtectDataEventPlaying"))
+  end
 
   local giManager = sdk.get_native_singleton("via.render.GIPointCloudManager")
   local giManagerType = sdk.find_type_definition("via.render.GIPointCloudManager")
   sdk.call_native_func(giManager, giManagerType, "set_MinLod", 0)
   sdk.call_native_func(giManager, giManagerType, "set_LodBaseDistance", 8.0)
 
-  local scene = currentScene()
+  local scene = readCurrentScene()
   if not scene then return end
 
   local grounds = scene:call("findComponents(System.Type)", sdk.typeof("via.landscape.Ground"))
-  for i = 0, grounds:get_size() - 1 do
-    local ground = grounds:get_element(i)
+  for groundIndex = 0, grounds:get_size() - 1 do
+    local ground = grounds:get_element(groundIndex)
     -- Spread clipmap bakes and virtual texture uploads so they cannot land in one frame.
     pcall(function() ground:call("set_MaxBakeClipmapTileCountPerFrame", 2) end)
     pcall(function() ground:call("set_UploadePhysicalPageCapacityPerFrame", 12) end)
   end
 
   local probes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.DynamicProbeGI"))
-  for i = 0, probes:get_size() - 1 do
-    local probe = probes:get_element(i)
+  for probeIndex = 0, probes:get_size() - 1 do
+    local probe = probes:get_element(probeIndex)
     probe:call("set_VoxelResolution", 0)
     probe:call("set_GIPRadianceVolumeStartLodNo", 5)
     probe:call("set_GIPRadianceVolumeStartDistanceEnable", true)
@@ -696,7 +870,7 @@ local function applyRendererProfile()
 end
 
 local function initPostFx()
-  local ok, result = pcall(function()
+  local isCallSuccessful, result = pcall(function()
     local cameraManager = sdk.get_managed_singleton("app.CameraManager")
     local camera = cameraManager and cameraManager:call("get_PrimaryCamera")
     local gameObject = camera and camera:call("get_GameObject")
@@ -704,6 +878,7 @@ local function initPostFx()
 
     postFx.tone = gameObject:call("getComponent(System.Type)", sdk.typeof("via.render.ToneMapping"))
     postFx.post = gameObject:call("getComponent(System.Type)", sdk.typeof("via.render.LDRPostProcess"))
+    postFx.bloom = gameObject:call("getComponent(System.Type)", sdk.typeof("via.render.SoftBloom"))
 
     local graphicsManager = sdk.get_managed_singleton("app.GraphicsManager")
     postFx.display = graphicsManager and graphicsManager:call("get_DisplaySettings")
@@ -714,10 +889,10 @@ local function initPostFx()
     return true
   end)
 
-  postFx.ready = ok and result == true
-  if postFx.ready then applyPostFx() end
+  postFx.isReady = isCallSuccessful and result == true
+  if postFx.isReady then applyPostFx() end
 
-  return postFx.ready
+  return postFx.isReady
 end
 
 local function isPlayer(gameObject)
@@ -736,36 +911,38 @@ end
 
 local function scanFog(scene)
   local fogs = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Fog"))
-  if not fogs or fogs:get_size() == 0 then return end
+  local hasFog = fogs and fogs:get_size() > 0
+  if not hasFog then return end
 
   state.fog = fogs:get_element(0)
-  state.fogStart = state.fog:call("get_StartDistance")
-  state.fogDensity = state.fog:call("get_Density")
-  state.fog:call("set_StartDistance", FOG_START_DISTANCE)
-  state.fog:call("set_Density", FOG_DENSITY)
+  state.fogStartDistanceMetersDistanceMeters = state.fog:call("get_StartDistance")
+  state.fogDensityRatioRatio = state.fog:call("get_Density")
+  state.fog:call("set_StartDistance", FOG_START_DISTANCE_METERS)
+  state.fog:call("set_Density", FOG_DENSITY_RATIO)
 end
 
-local optionMethods = {}
+local OPTION_METHODS = {}
 for _, method in ipairs(sdk.find_type_definition("app.OptionUtil"):get_methods()) do
-  optionMethods[method:get_name() .. method:get_num_params()] = method
+  OPTION_METHODS[method:get_name() .. method:get_num_params()] = method
 end
 
 -- The profile save restores the menu's cloud quality at load, so config.ini alone cannot keep it.
 local function applySimplifiedClouds()
-  if optionMethods.getOptionValue1:call(nil, SKY_CLOUD_QUALITY_OPTION) == SKY_CLOUD_QUALITY_SIMPLIFIED then return end
+  if OPTION_METHODS.getOptionValue1:call(nil, SKY_CLOUD_QUALITY_OPTION) == SKY_CLOUD_QUALITY_SIMPLIFIED then return end
 
-  optionMethods.setOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
-  optionMethods.applyOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+  OPTION_METHODS.setOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+  OPTION_METHODS.applyOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
 end
 
 local function scanClouds(scene)
   local clouds = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Cloudscape2"))
-  if not clouds or clouds:get_size() == 0 then return end
+  local hasClouds = clouds and clouds:get_size() > 0
+  if not hasClouds then return end
 
   applySimplifiedClouds()
   state.cloud = clouds:get_element(0)
-  state.cloudSteps = state.cloud:call("get_CloudRaymarchNum")
-  state.cloudTurning = false
+  state.cloudRaymarchStepCount = state.cloud:call("get_CloudRaymarchNum")
+  state.isCloudTurning = false
 end
 
 -- Most foliage shares one transform far from where it stands. Only its bounds give the real place.
@@ -788,33 +965,36 @@ local function scanFoliage(scene)
   local foliage = scene:call("findComponents(System.Type)", sdk.typeof("via.landscape.Foliage"))
   if not foliage then return end
 
-  for i = 0, foliage:get_size() - 1 do
-    local component = foliage:get_element(i)
+  for foliageIndex = 0, foliage:get_size() - 1 do
+    local component = foliage:get_element(foliageIndex)
     local gameObject = component:call("get_GameObject")
     local name = gameObject:call("get_Name")
 
     local entry = {
       component = component,
       original = {},
-      draw = component:call("get_DrawDefault"),
-      grassHidden = false,
+      drawDefault = component:call("get_DrawDefault"),
+      isGrassHidden = false,
     }
 
-    for _, flag in ipairs(foliageFlags) do
+    for _, flag in ipairs(FOLIAGE_FLAGS) do
       entry.original[flag] = component:call("get_" .. flag)
-      component:call("set_" .. flag, enabledFoliagePasses[flag] and entry.original[flag] or false)
+      local isPassEnabled = ENABLED_FOLIAGE_PASSES[flag] == true and entry.original[flag] == true
+      component:call("set_" .. flag, isPassEnabled == true)
     end
 
     state.foliage[#state.foliage + 1] = entry
     local isAreaGrass = name:match("^st101_a08_.*Grass") or name:match("^st101_a08_Inaho")
-    local isGrass = name:find("Grass") or name:find("Inaho")
-    if settings.ThinGrass and isGrass or isAreaGrass then
+    local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
+    local isThinGrass = settings.ThinGrass and isGrass
+    local shouldCollectGrass = isAreaGrass or isThinGrass
+    if shouldCollectGrass then
       state.grass[#state.grass + 1] = entry
       -- The density only thins foliage that allows it. Thinned grass still casts its full shadow, so that goes too.
-      if settings.ThinGrass then
-        component:call("set_AllowDensityCulling", true)
-        component:call("set_DrawShadowCast", false)
-      end
+    end
+    if isThinGrass then
+      component:call("set_AllowDensityCulling", true)
+      component:call("set_DrawShadowCast", false)
     end
   end
 end
@@ -837,7 +1017,9 @@ local function writeCulledNames()
   local file = io.open("CulledNames.txt", "w")
   if not file then return end
 
-  for _, name in ipairs(culledNames) do file:write(name, "\n") end
+  for _, name in ipairs(culledNames) do
+    file:write(name, "\n")
+  end
   file:close()
 end
 
@@ -860,45 +1042,53 @@ local function isNearOrigin(position)
 end
 
 local function restoreCulledMeshes()
-  for _, mesh in ipairs(state.culledMeshes or {}) do
-    pcall(function() mesh.component:call("set_DrawDefault", mesh.draw) end)
+  for _, mesh in ipairs(state.culledMeshes) do
+    pcall(function() mesh.component:call("set_DrawDefault", mesh.drawDefault) end)
   end
   state.culledMeshes = {}
 end
 
+local function buildMeshCullEntry(component, gameObject, name)
+  if not gameObject then return nil end
+
+  local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
+  local isEligible = isCullEligible(name) and not isGrass
+  local canCull = isEligible and not isPlayer(gameObject) and not isCullExempt(name)
+  if not canCull then return nil end
+
+  local position = gameObject:call("get_Transform"):call("get_Position")
+  if isNearOrigin(position) then return nil end
+
+  return {
+    component = component,
+    name = name,
+    family = DensityCulling.findFamilyName(name),
+    x = position.x,
+    y = position.y,
+    z = position.z,
+  }
+end
+
 local function scanMeshes(scene)
-  if settings.CullAmount <= 0 or not settings.CullEnabled or not DensityCulling then return end
+  local shouldScan = settings.CullAmount > 0 and settings.CullEnabled == true and DensityCulling ~= nil
+  if not shouldScan then return end
 
   local meshes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Mesh"))
   if not meshes then return end
 
   local entries = {}
-  for i = 0, meshes:get_size() - 1 do
-    local component = meshes:get_element(i)
+  for meshIndex = 0, meshes:get_size() - 1 do
+    local component = meshes:get_element(meshIndex)
     local gameObject = component:call("get_GameObject")
     local name = gameObject and gameObject:call("get_Name") or ""
-    local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
-    local eligible = isCullEligible(name) and not isGrass
-
-    if eligible and not isPlayer(gameObject) and not isCullExempt(name) then
-      local position = gameObject:call("get_Transform"):call("get_Position")
-      if not isNearOrigin(position) then
-        entries[#entries + 1] = {
-          component = component,
-          name = name,
-          family = DensityCulling.familyOf(name),
-          x = position.x,
-          y = position.y,
-          z = position.z,
-        }
-      end
-    end
+    local entry = buildMeshCullEntry(component, gameObject, name)
+    if entry then entries[#entries + 1] = entry end
   end
 
-  for _, entry in ipairs(DensityCulling.plan(entries, settings.CullAmount)) do
-    local draw = entry.component:call("get_DrawDefault")
+  for _, entry in ipairs(DensityCulling.selectHidden(entries, settings.CullAmount)) do
+    local drawDefault = entry.component:call("get_DrawDefault")
     entry.component:call("set_DrawDefault", false)
-    state.culledMeshes[#state.culledMeshes + 1] = { component = entry.component, draw = draw }
+    state.culledMeshes[#state.culledMeshes + 1] = { component = entry.component, drawDefault = drawDefault }
     noteCulledName(entry.name, entry, entry.component)
   end
 end
@@ -907,26 +1097,27 @@ local function refreshMeshCulling()
   restoreCulledMeshes()
   culledNames = {}
 
-  local scene = currentScene()
+  local scene = readCurrentScene()
   if scene then scanMeshes(scene) end
 
   writeCulledNames()
 end
 
 local function finishScan()
-  state.needsScan = false
-  state.grassDirty = true
-  state.grassIndex = 1
-  state.lastCamera, state.nextFog = nil, now() + 5
+  state.isScanNeeded = false
+  state.isGrassDirty = true
+  state.grassUpdateIndex = 1
+  state.lastCameraPositionPosition = nil
+  state.nextFogSeconds = readTimestampSeconds() + 5
   writeCulledNames()
 end
 
 local function scanScene()
-  state.cloud, state.cloudSteps, state.fog = nil, nil, nil
+  state.cloud, state.cloudRaymarchStepCount, state.fog = nil, nil, nil
   state.foliage, state.grass, state.culledMeshes = {}, {}, {}
   culledNames = {}
 
-  local scene = currentScene()
+  local scene = readCurrentScene()
   if scene then
     scanFog(scene)
     scanClouds(scene)
@@ -938,136 +1129,151 @@ local function scanScene()
 end
 
 local function distanceSquared(entry, point)
-  local dx, dy, dz = entry.x - point.x, entry.y - point.y, entry.z - point.z
-  return dx * dx + dy * dy + dz * dz
+  local deltaX = entry.x - point.x
+  local deltaY = entry.y - point.y
+  local deltaZ = entry.z - point.z
+
+  return deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ
 end
 
-local function isHidden(entry, point, radius, margin, field)
-  local distance = distanceSquared(entry, point)
-  return entry[field] and distance > (radius - margin)^2 or distance > radius^2
+local function isGrassHidden(patch, cameraPosition)
+  local patchDistanceSquared = distanceSquared(patch, cameraPosition)
+  if patch.isGrassHidden then
+    return patchDistanceSquared > (GRASS_HIDE_DISTANCE_METERS - GRASS_HIDE_MARGIN_METERS)^2
+  end
+
+  return patchDistanceSquared > GRASS_HIDE_DISTANCE_METERS^2
 end
 
 local function updateGrass(cameraPosition)
-  if not state.grassDirty then return end
+  if not state.isGrassDirty then return end
 
-  local last = math.min(state.grassIndex + 95, #state.grass)
-  for index = state.grassIndex, last do
-    local patch = state.grass[index]
+  local lastGrassIndex = math.min(state.grassUpdateIndex + 95, #state.grass)
+  for grassIndex = state.grassUpdateIndex, lastGrassIndex do
+    local patch = state.grass[grassIndex]
     readFoliagePosition(patch)
-    local hidden = isHidden(patch, cameraPosition, GRASS_CELL_DISTANCE, 10, "grassHidden")
-    if hidden ~= patch.grassHidden then
-      patch.grassHidden = hidden
-      patch.component:call("set_DrawDefault", patch.draw and not hidden)
+    local patchIsHidden = isGrassHidden(patch, cameraPosition)
+    if patchIsHidden ~= patch.isGrassHidden then
+      patch.isGrassHidden = patchIsHidden
+      local isVisible = patch.drawDefault == true and not patchIsHidden
+      patch.component:call("set_DrawDefault", isVisible)
     end
   end
 
-  state.grassDirty = last ~= #state.grass
-  state.grassIndex = last + 1
+  state.isGrassDirty = lastGrassIndex ~= #state.grass
+  state.grassUpdateIndex = lastGrassIndex + 1
 end
 
 local function restoreScene()
-  if state.cloud then state.cloud:call("set_CloudRaymarchNum", state.cloudSteps) end
+  if state.cloud then
+    state.cloud:call("set_CloudRaymarchNum", state.cloudRaymarchStepCount)
+  end
   if state.fog then
-    state.fog:call("set_StartDistance", state.fogStart)
-    state.fog:call("set_Density", state.fogDensity)
+    state.fog:call("set_StartDistance", state.fogStartDistanceMeters)
+    state.fog:call("set_Density", state.fogDensityRatio)
   end
 
   for _, foliage in ipairs(state.foliage or {}) do
     for flag, original in pairs(foliage.original) do
       foliage.component:call("set_" .. flag, original)
     end
-    foliage.component:call("set_DrawDefault", foliage.draw)
+    foliage.component:call("set_DrawDefault", foliage.drawDefault)
     foliage.component:call("set_AllowDensityCulling", false)
   end
 
   restoreCulledMeshes()
 
-  state.cloudTurning = false
+  state.isCloudTurning = false
 end
 
-local function refreshRendererProfile(seconds)
-  if seconds - state.lastRenderer < 10 then return end
+local function refreshRendererProfile(timestampSeconds)
+  if timestampSeconds - state.lastRendererSeconds < 10 then return end
 
   applyRendererProfile()
-  state.lastRenderer = seconds
+  state.lastRendererSeconds = timestampSeconds
 end
 
-local function cameraTurnRadians(rotation)
-  local previous = state.rotation
-  state.rotation = rotation
-  if not previous then return 0 end
+local function readCameraTurnRadians(rotation)
+  local previousRotation = state.previousCameraRotation
+  state.previousCameraRotation = rotation
+  if not previousRotation then return 0 end
 
-  local dot = math.abs(rotation.x * previous.x + rotation.y * previous.y
-    + rotation.z * previous.z + rotation.w * previous.w)
+  local rotationDot = math.abs(rotation.x * previousRotation.x + rotation.y * previousRotation.y
+    + rotation.z * previousRotation.z + rotation.w * previousRotation.w)
 
-  return 2 * math.acos(math.min(1, dot))
+  return 2 * math.acos(math.min(1, rotationDot))
 end
 
-local function updateCloudSteps(turning)
-  if not state.cloud or turning == state.cloudTurning then return end
+local function updateCloudSteps(isTurning)
+  if not state.cloud or isTurning == state.isCloudTurning then return end
 
-  state.cloud:call("set_CloudRaymarchNum", turning and CLOUD_STEPS_WHILE_TURNING or state.cloudSteps)
-  state.cloudTurning = turning
+  local cloudRaymarchStepCount = isTurning and CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING or state.cloudRaymarchStepCount
+  state.cloud:call("set_CloudRaymarchNum", cloudSteps)
+  state.isCloudTurning = isTurning
 end
 
-local function allChunksUpdated()
-  return state.grassIndex > #state.grass
+local function areAllChunksUpdated()
+  return state.grassUpdateIndex > #state.grass
 end
 
 local function markCameraMoved(position)
-  local previous = state.lastCamera
-  local moved = not previous or (position.x - previous.x)^2 + (position.y - previous.y)^2
-    + (position.z - previous.z)^2 > 4
-  if not moved then return end
+  local previousPosition = state.lastCameraPosition
+  local hasMoved = not previousPosition or (position.x - previousPosition.x)^2
+    + (position.y - previousPosition.y)^2 + (position.z - previousPosition.z)^2 > 4
+  if not hasMoved then return end
   -- A pass takes many frames. Restarting it on every moved frame would never reach the end of the lists.
-  if previous and not allChunksUpdated() then return end
+  local isWaitingForPass = previousPosition ~= nil and not areAllChunksUpdated()
+  if isWaitingForPass then return end
 
-  state.grassDirty = true
-  state.grassIndex = 1
-  state.lastCamera = { x = position.x, y = position.y, z = position.z }
+  state.isGrassDirty = true
+  state.grassUpdateIndex = 1
+  state.lastCameraPositionPosition = { x = position.x, y = position.y, z = position.z }
 end
 
-local function refreshFog(seconds)
-  if not state.fog or seconds < state.nextFog then return end
+local function refreshFog(timestampSeconds)
+  local isFogRefreshDue = state.fog ~= nil and timestampSeconds >= state.nextFogSeconds
+  if not isFogRefreshDue then return end
 
-  state.fog:call("set_StartDistance", FOG_START_DISTANCE)
-  state.fog:call("set_Density", FOG_DENSITY)
+  state.fog:call("set_StartDistance", FOG_START_DISTANCE_METERS)
+  state.fog:call("set_Density", FOG_DENSITY_RATIO)
   applySimplifiedClouds()
-  state.nextFog = seconds + 5
+  state.nextFogSeconds = timestampSeconds + 5
 end
 
 re.on_application_entry("WaitForVblank", function()
-  local seconds = now()
+  local timestampSeconds = readTimestampSeconds()
 
-  if state.needsScan then scanScene() end
-  if not postFx.ready then initPostFx() end
-  refreshRendererProfile(seconds)
-  if postFx.ready then postFx.tone:call("setVignetting", 2) end
+  if state.isScanNeeded then scanScene() end
+  if not postFx.isReady then initPostFx() end
+  refreshRendererProfile(timestampSeconds)
+  if postFx.isReady then postFx.tone:call("set_Vignetting", 2) end
 
   local camera = sdk.get_primary_camera()
   if not camera then return end
 
   local transform = camera:call("get_GameObject"):call("get_Transform")
-  local rotation, position = transform:call("get_Rotation"), transform:call("get_Position")
-  local turnRadians = cameraTurnRadians(rotation)
-  state.turnRadians = turnRadians
-  if turnRadians > TURN_RADIANS then state.lastMove = seconds end
+  local rotation = transform:call("get_Rotation")
+  local position = transform:call("get_Position")
+  local cameraTurnRadians = readCameraTurnRadians(rotation)
+  state.cameraTurnRadians = cameraTurnRadians
+  local hasTurned = cameraTurnRadians > TURN_THRESHOLD_RADIANS
+  if hasTurned then state.lastMoveSeconds = timestampSeconds end
 
-  local turning = seconds - state.lastMove < RESTORE_DELAY
-  updateCloudSteps(turning)
+  local isTurning = timestampSeconds - state.lastMoveSeconds < RESTORE_DELAY_SECONDS
+  updateCloudSteps(isTurning)
   markCameraMoved(position)
   updateGrass(position)
 
-  refreshFog(seconds)
+  refreshFog(timestampSeconds)
 end)
 
 -- Time-of-day lights only. Monster and effect lights are not touched.
-local timeOfDayPatterns = { "^[Mm]orning", "^[Dd]ay_", "^[Ee]vening", "^[Nn]ight" }
+local TIME_OF_DAY_PATTERNS = { "^[Mm]orning", "^[Dd]ay_", "^[Ee]vening", "^[Nn]ight" }
 local timeOfDayLights, lightsDisabled, shadowsDisabled = {}, {}, {}
 local lightFrame = 0
 
 local function isTimeOfDayLight(name)
-  for _, pattern in ipairs(timeOfDayPatterns) do
+  for _, pattern in ipairs(TIME_OF_DAY_PATTERNS) do
     if name:find(pattern) then return true end
   end
 
@@ -1075,29 +1281,38 @@ local function isTimeOfDayLight(name)
 end
 
 local function restoreLights()
-  for light in pairs(lightsDisabled) do pcall(light.call, light, "set_Enabled", true) end
-  for light in pairs(shadowsDisabled) do pcall(light.call, light, "set_ShadowEnable", true) end
+  for light in pairs(lightsDisabled) do
+    pcall(light.call, light, "set_Enabled", true)
+  end
+  for light in pairs(shadowsDisabled) do
+    pcall(light.call, light, "set_ShadowEnable", true)
+  end
   lightsDisabled, shadowsDisabled, timeOfDayLights = {}, {}, {}
+end
+
+local function collectTimeOfDayLight(component, name)
+  if not isTimeOfDayLight(name) then return end
+
+  timeOfDayLights[#timeOfDayLights + 1] = {
+    component = component,
+    isFill = name:find("_Fill") ~= nil,
+  }
 end
 
 local function scanLights()
   restoreLights()
 
-  local scene = currentScene()
+  local scene = readCurrentScene()
   if not scene then return end
 
-  for _, typeName in ipairs({ "via.render.SpotLight", "via.render.PointLight" }) do
+  local lightTypeNames = { "via.render.SpotLight", "via.render.PointLight" }
+  for _, typeName in ipairs(lightTypeNames) do
     local lights = scene:call("findComponents(System.Type)", sdk.typeof(typeName))
-    for i = 0, lights:get_size() - 1 do
-      local component = lights:get_element(i)
+    for lightIndex = 0, lights:get_size() - 1 do
+      local component = lights:get_element(lightIndex)
       local gameObject = component:call("get_GameObject")
       local name = gameObject and gameObject:call("get_Name") or ""
-      if isTimeOfDayLight(name) then
-        timeOfDayLights[#timeOfDayLights + 1] = {
-          component = component,
-          isFill = name:find("_Fill") ~= nil,
-        }
-      end
+      collectTimeOfDayLight(component, name)
     end
   end
 end
@@ -1105,12 +1320,15 @@ end
 local function trimLights()
   for _, light in ipairs(timeOfDayLights) do
     local component = light.component
-    local ok, intensity = pcall(component.call, component, "get_Intensity")
-    if ok and intensity == 0 and not lightsDisabled[component] and component:call("get_Enabled") then
+    local isReadable, intensity = pcall(component.call, component, "get_Intensity")
+    local shouldDisable = isReadable and intensity == 0 and not lightsDisabled[component] and component:call("get_Enabled")
+    if shouldDisable then
       component:call("set_Enabled", false)
       lightsDisabled[component] = true
     end
-    if light.isFill and not shadowsDisabled[component] and component:call("get_ShadowEnable") then
+
+    local shouldDropShadow = light.isFill == true and not shadowsDisabled[component] and component:call("get_ShadowEnable")
+    if shouldDropShadow then
       component:call("set_ShadowEnable", false)
       shadowsDisabled[component] = true
     end
@@ -1126,33 +1344,32 @@ re.on_frame(function()
   end
 end)
 
--- Small monsters, wildlife and distant non-quest bosses share one enemy-update hook.
-local enemyManager, missionManager, player
+-- Small monsters, wildlife and distant enemies share one enemy-update hook.
+local enemyManager, player
 local playerX, playerY, playerZ
 local enemyFrameCount, lastStageType = 0, nil
 local decidedEnemies, enemyInfo = {}, {}
 local smallMonsterAccumulator, wildlifeAccumulator = 0, 0
 
-local function keepSmallMonster(percent)
-  smallMonsterAccumulator = smallMonsterAccumulator + percent
-  if smallMonsterAccumulator >= 100 then
-    smallMonsterAccumulator = smallMonsterAccumulator - 100
+local function advanceAccumulator(accumulator, percent)
+  local updatedAccumulator = accumulator + percent
+  if updatedAccumulator >= 100 then return updatedAccumulator - 100, true end
 
-    return true
-  end
-
-  return false
+  return updatedAccumulator, false
 end
 
-local function keepWildlife(percent)
-  wildlifeAccumulator = wildlifeAccumulator + percent
-  if wildlifeAccumulator >= 100 then
-    wildlifeAccumulator = wildlifeAccumulator - 100
+local function shouldKeepSmallMonster(percent)
+  local shouldKeep
+  smallMonsterAccumulator, shouldKeep = advanceAccumulator(smallMonsterAccumulator, percent)
 
-    return true
-  end
+  return shouldKeep
+end
 
-  return false
+local function shouldKeepWildlife(percent)
+  local shouldKeep
+  wildlifeAccumulator, shouldKeep = advanceAccumulator(wildlifeAccumulator, percent)
+
+  return shouldKeep
 end
 
 local function scanPlayer()
@@ -1160,10 +1377,10 @@ local function scanPlayer()
   if enemyFrameCount % 300 ~= 1 then return end
 
   enemyInfo, player = {}, nil
-  local ok, gameObject = pcall(function()
-    return currentScene():call("findGameObject(System.String)", "MasterPlayer")
+  local isFound, gameObject = pcall(function()
+    return readCurrentScene():call("findGameObject(System.String)", "MasterPlayer")
   end)
-  player = ok and gameObject or nil
+  player = isFound and gameObject or nil
 
   enemyManager = enemyManager or sdk.get_managed_singleton("app.EnemyManager")
   missionManager = missionManager or sdk.get_managed_singleton("app.MissionManager")
@@ -1172,10 +1389,10 @@ end
 local function updatePlayerPosition()
   if not player then return end
 
-  local ok, position = pcall(function()
+  local isReadable, position = pcall(function()
     return player:call("get_Transform"):call("get_Position")
   end)
-  if ok and position then
+  if isReadable and position then
     playerX, playerY, playerZ = position.x, position.y, position.z
   else
     player = nil
@@ -1187,7 +1404,7 @@ re.on_frame(function()
   updatePlayerPosition()
 end)
 
-local function enemyContextFrom(args)
+local function readEnemyContext(args)
   local character = sdk.to_managed_object(args[2])
   local context = character and character:get_field("_Context")
   local enemy = context and context:get_field("_Em")
@@ -1215,92 +1432,111 @@ local function thinSmallMonster(enemy, context)
   if isQuestTarget(enemy) then return end
 
   local identifier = enemy:get_EmID()
-  local remove = false
+  local shouldRemove = false
   if isSmallMonster and identifier ~= 38 then
-    remove = not keepSmallMonster(settings.KeepPercent)
+    shouldRemove = not shouldKeepSmallMonster(settings.KeepPercent)
   end
-  if isWildlife and not (identifier and identifier >= 57 and identifier <= 77) then
-    remove = not keepWildlife(settings.AnimalKeepPercent)
+  local isExemptWildlife = identifier ~= nil and identifier >= 57 and identifier <= 77
+  local shouldThinWildlife = isWildlife and not isExemptWildlife
+  if shouldThinWildlife then
+    shouldRemove = not shouldKeepWildlife(settings.AnimalKeepPercent)
   end
-  if remove then enemyManager:requestRemove(context, 0, true) end
+  if shouldRemove then enemyManager:requestRemove(context, 0, true) end
 end
 
-local function trackBoss(enemy, character, address)
+local function trackEnemy(enemy, character, address)
   local info = enemyInfo[address]
   if info then return info end
 
-  info = { isBoss = false, checkedAt = -1000 }
+  info = { checkedAtFrameCount = -1000, updateIntervalFrames = 1, character = character, enemy = enemy }
   enemyInfo[address] = info
-  if enemy:get_IsBoss() and not isQuestTarget(enemy) then
-    info.isBoss = true
-    info.character = character
-  end
 
   return info
 end
 
-local stageCheckedAt = -1
+local stageCheckedAtFrameCount = -1
 
-local function updateBossDistance(info)
-  if enemyFrameCount - info.checkedAt < 30 then return end
+local function updateEnemyDistance(info)
+  if enemyFrameCount - info.checkedAtFrameCount < 30 then return end
 
-  local ok, position = pcall(function()
+  info.checkedAtFrameCount = enemyFrameCount
+  info.updateIntervalFrames = 1
+  if not settings.DistantAnimationDecimation then return end
+
+  local isChecked, isQuestTargetEnemy = pcall(isQuestTarget, info.enemy)
+  local isTrackedQuestTarget = isChecked and isQuestTargetEnemy == true
+  if isTrackedQuestTarget then return end
+
+  local isReadable, position = pcall(function()
     return info.character:call("get_GameObject"):call("get_Transform"):call("get_Position")
   end)
-  local distance = (position and (position.x - playerX)^2 + (position.y - playerY)^2
-    + (position.z - playerZ)^2) or 0
-  info.isFar = ok and distance > FAR_DISTANCE^2
-  info.checkedAt = enemyFrameCount
+  if not isReadable or not position or not playerX then return end
+
+  local distanceSquared = (position.x - playerX)^2 + (position.y - playerY)^2
+    + (position.z - playerZ)^2
+
+  if distanceSquared > FAR_DISTANCE_METERS^2 then
+    info.updateIntervalFrames = FAR_UPDATE_INTERVAL_FRAMES
+  elseif distanceSquared > ANIMATION_MID_DISTANCE_METERS^2 then
+    info.updateIntervalFrames = ANIMATION_MID_UPDATE_INTERVAL_FRAMES
+  end
 end
 
-sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), function(args)
-  if not playerX or not enemyManager or not missionManager then return end
-
-  if stageCheckedAt ~= enemyFrameCount then
-    stageCheckedAt = enemyFrameCount
-    local stageType = missionManager:getActiveStageType()
-    if stageType ~= lastStageType then resetEnemyDecisions(stageType) end
-  end
-
-  -- Most calls are for enemies already known not to be a boss. They leave before any game call.
-  local address = sdk.to_int64(args[2])
-  local known = enemyInfo[address]
-  if known and not known.isBoss then return end
-
-  local character, context, enemy = enemyContextFrom(args)
-  if not enemy then return end
+local function findEnemyInfo(address, args)
+  local character, context, enemy = readEnemyContext(args)
+  if not enemy then return nil end
 
   if not decidedEnemies[address] then
     decidedEnemies[address] = true
     thinSmallMonster(enemy, context)
   end
 
-  local boss = trackBoss(enemy, character, address)
-  if not boss.isBoss then return end
+  return trackEnemy(enemy, character, address)
+end
 
-  updateBossDistance(boss)
-  if boss.isFar and (enemyFrameCount + address // 16) % FAR_UPDATE_EVERY ~= 0 then
+local function refreshStageDecisions()
+  if stageCheckedAtFrameCount == enemyFrameCount then return end
 
-    return sdk.PreHookResult.SKIP_ORIGINAL
-  end
+  stageCheckedAtFrameCount = enemyFrameCount
+  local stageType = missionManager:getActiveStageType()
+  if stageType ~= lastStageType then resetEnemyDecisions(stageType) end
+end
+
+sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), function(args)
+  if not playerX or not enemyManager or not missionManager then return end
+
+  refreshStageDecisions()
+
+  -- Known enemies only refresh their distance every 30 frames, then leave.
+  local address = sdk.to_int64(args[2])
+  local known = enemyInfo[address] or findEnemyInfo(address, args)
+  if not known then return end
+
+  updateEnemyDistance(known)
+  if known.updateIntervalFrames == 1 then return end
+
+  local updatePhase = (enemyFrameCount + address // 16) % known.updateIntervalFrames
+  if updatePhase ~= 0 then return sdk.PreHookResult.SKIP_ORIGINAL end
 end, function(retval) return retval end)
+
+local function thinEffectPlayer(item)
+  local quality = item:call("get_QualitySettings")
+  if not quality then return end
+
+  quality:call("set_SpawnVolumeRatio", quality:call("get_SpawnVolumeRatio") * EFFECT_SPAWN_RATIO)
+end
 
 local function thinEffects(effectContainer)
   if not effectContainer then return end
 
-  local ok, players = pcall(function() return effectContainer:call("getAllPlayers") end)
-  if not ok or not players then return end
+  local isReadable, players = pcall(function() return effectContainer:call("getAllPlayers") end)
+  if not isReadable or not players then return end
 
-  local found, items = pcall(function() return players:get_field("_items") end)
-  if not found or not items then return end
+  local isFound, items = pcall(function() return players:get_field("_items") end)
+  if not isFound or not items then return end
 
-  for i = 0, #items - 1 do
-    pcall(function()
-      local quality = items[i]:call("get_QualitySettings")
-      if quality then
-        quality:call("set_SpawnVolumeRatio", quality:call("get_SpawnVolumeRatio") * EFFECT_DENSITY)
-      end
-    end)
+  for itemIndex = 0, #items - 1 do
+    pcall(thinEffectPlayer, items[itemIndex])
   end
 end
 
@@ -1323,21 +1559,21 @@ local cameraManagerType = sdk.find_type_definition("app.CameraManager")
 local onSceneLoad = cameraManagerType and cameraManagerType:get_method("onSceneLoadFadeIn")
 if onSceneLoad then
   pcall(sdk.hook, onSceneLoad, function()
-    state.needsScan = true
-    postFx.ready = false
+    state.isScanNeeded = true
+    postFx.isReady = false
   end)
 end
 
 local OVERLAY_FONT_FAMILY = "Noto Sans Medium"
-local OVERLAY_FONT_SIZE = 14
+local OVERLAY_FONT_SIZE_PIXELS = 14
 local OVERLAY_TEXT_COLOR = 0xF2FFFFFF
 local OVERLAY_SHADOW_COLOR = 0xB3000000
-local OVERLAY_RIGHT_EDGE = 1240
-local OVERLAY_TOP_Y = 738
-local OVERLAY_CHARACTER_WIDTH = 0.55
-local OUTPUT_ASPECT = 9 / 16
+local OVERLAY_RIGHT_EDGE_PIXELS = 1240
+local OVERLAY_TOP_Y_PIXELS = 738
+local OVERLAY_CHARACTER_WIDTH_RATIO = 0.55
+local OUTPUT_ASPECT_RATIO = 9 / 16
 -- The game's HUD text carries a dark outline, which a single offset copy does not read as.
-local OVERLAY_SHADOW_OFFSETS = {
+local OVERLAY_SHADOW_OFFSETS_PIXELS = {
   { -1, -1 }, { 0, -1 }, { 1, -1 },
   { -1, 0 },             { 1, 0 },
   { -1, 1 },  { 0, 1 },  { 1, 1 },
@@ -1349,11 +1585,11 @@ local overlay = {
   rendererType = sdk.find_type_definition("via.render.Renderer"),
 }
 
-local function readOutputWidth()
+local function readOutputWidthPixels()
   if not overlay.renderer then return nil end
 
-  local ok, resolution = pcall(sdk.call_native_func, overlay.renderer, overlay.rendererType, "get_NormalWindowResolution")
-  if not ok or not resolution then return nil end
+  local isReadable, resolution = pcall(sdk.call_native_func, overlay.renderer, overlay.rendererType, "get_NormalWindowResolution")
+  if not isReadable or not resolution then return nil end
 
   return resolution.x
 end
@@ -1362,82 +1598,96 @@ local function drawRenderResolution()
   if not settings.ShowRenderResolution then return end
 
   local level = readUpscalingLevel()
-  local scale = level and UPSCALING_SCALE_BY_LEVEL[level]
+  local scale = level and UPSCALING_RENDER_SCALE_BY_LEVEL[level]
   local label = level and UPSCALING_LABEL_BY_LEVEL[level]
-  local outputWidth = readOutputWidth()
-  if not scale or not label or not outputWidth then return end
+  local outputWidthPixels = readOutputWidthPixels()
+  local canDraw = scale and label and outputWidthPixels
+  if not canDraw then return end
 
-  local renderWidth = math.floor(outputWidth * scale + 0.5)
-  local renderHeight = math.floor(outputWidth * OUTPUT_ASPECT * scale + 0.5)
-  local text = string.format("%s  %d×%d  %d%%", label, renderWidth, renderHeight, math.floor(scale * 100 + 0.5))
+  local renderWidthPixels = math.floor(outputWidthPixels * scale + 0.5)
+  local renderHeightPixels = math.floor(outputWidthPixels * OUTPUT_ASPECT_RATIO * scale + 0.5)
+  local text = string.format("%s  %d×%d  %d%%", label, renderWidthPixels, renderHeightPixels, math.floor(scale * 100 + 0.5))
 
   if not overlay.font then
-    local ok, font = pcall(d2d.Font.new, OVERLAY_FONT_FAMILY, OVERLAY_FONT_SIZE, false, false)
-    if not ok then return end
+    local isFontLoaded, font = pcall(d2d.Font.new, OVERLAY_FONT_FAMILY, OVERLAY_FONT_SIZE_PIXELS, false, false)
+    if not isFontLoaded then return end
 
     overlay.font = font
   end
 
-  local okMeasure, textWidth = pcall(function() return overlay.font:measure(text) end)
-  if not okMeasure or not textWidth then
-    textWidth = (utf8.len(text) or #text) * OVERLAY_FONT_SIZE * OVERLAY_CHARACTER_WIDTH
+  local isMeasured, textWidthPixels = pcall(function() return overlay.font:measure(text) end)
+  if not isMeasured or not textWidthPixels then
+    textWidthPixels = (utf8.len(text) or #text) * OVERLAY_FONT_SIZE_PIXELS * OVERLAY_CHARACTER_WIDTH_RATIO
   end
 
-  local x = math.floor(OVERLAY_RIGHT_EDGE - textWidth)
+  local xPixels = math.floor(OVERLAY_RIGHT_EDGE_PIXELS - textWidthPixels)
 
-  for _, offset in ipairs(OVERLAY_SHADOW_OFFSETS) do
-    d2d.text(overlay.font, text, x + offset[1], OVERLAY_TOP_Y + offset[2], OVERLAY_SHADOW_COLOR)
+  for _, offset in ipairs(OVERLAY_SHADOW_OFFSETS_PIXELS) do
+    d2d.text(overlay.font, text, xPixels + offset[1], OVERLAY_TOP_Y_PIXELS + offset[2], OVERLAY_SHADOW_COLOR)
   end
 
-  d2d.text(overlay.font, text, x, OVERLAY_TOP_Y, OVERLAY_TEXT_COLOR)
+  d2d.text(overlay.font, text, xPixels, OVERLAY_TOP_Y_PIXELS, OVERLAY_TEXT_COLOR)
 end
 
 if d2d and d2d.register then
   d2d.register(function() end, drawRenderResolution)
 end
 
-re.on_draw_ui(function()
-  if not imgui.tree_node("Steam Deck Performance") then return end
-
-  local changed
-  changed, settings.KeepPercent = imgui.slider_int("Small monsters kept (%)", settings.KeepPercent, 0, 100)
-  if changed then
+local function drawPopulationSettings()
+  local hasChanged
+  hasChanged, settings.KeepPercent = imgui.slider_int("Small monsters kept (%)", settings.KeepPercent, 0, 100)
+  if hasChanged then
     decidedEnemies, smallMonsterAccumulator = {}, 0
     saveSettings()
   end
 
-  changed, settings.AnimalKeepPercent = imgui.slider_int("Wildlife kept (%)", settings.AnimalKeepPercent, 0, 100)
-  if changed then
+  hasChanged, settings.AnimalKeepPercent = imgui.slider_int("Wildlife kept (%)", settings.AnimalKeepPercent, 0, 100)
+  if hasChanged then
     decidedEnemies, wildlifeAccumulator = {}, 0
     saveSettings()
   end
+end
 
-  changed, settings.ThinGrass = imgui.checkbox("Thin grass", settings.ThinGrass)
-  if changed then
+local function drawSceneSettings()
+  local hasChanged
+  hasChanged, settings.ThinGrass = imgui.checkbox("Thin grass", settings.ThinGrass)
+  if hasChanged then
     restoreScene()
-    state.needsScan, state.lastRenderer = true, 0
+    state.isScanNeeded = true
+    state.lastRendererSeconds = 0
     saveSettings()
   end
 
   local cullLabel = string.format("Cull repeated props (%d hidden)", #state.culledMeshes)
-  changed, settings.CullEnabled = imgui.checkbox(cullLabel, settings.CullEnabled)
-  if changed then
+  hasChanged, settings.CullEnabled = imgui.checkbox(cullLabel, settings.CullEnabled)
+  if hasChanged then
     refreshMeshCulling()
     saveSettings()
   end
 
-  changed, settings.DynamicResolution = imgui.checkbox("Dynamic resolution", settings.DynamicResolution)
-  if changed and not settings.DynamicResolution then restoreUpscalingLevel() end
-  if changed then saveSettings() end
+  hasChanged, settings.DistantAnimationDecimation = imgui.checkbox("Distant animation decimation", settings.DistantAnimationDecimation)
+  if hasChanged then saveSettings() end
+end
 
-  changed, settings.ShowRenderResolution = imgui.checkbox("Show render resolution", settings.ShowRenderResolution)
-  if changed then saveSettings() end
+local function drawResolutionSettings()
+  local hasChanged
+  hasChanged, settings.DynamicResolution = imgui.checkbox("Dynamic resolution", settings.DynamicResolution)
+  local shouldRestoreUpscaling = hasChanged and not settings.DynamicResolution
+  if shouldRestoreUpscaling then restoreUpscalingLevel() end
+  if hasChanged then saveSettings() end
 
-  local frameGenerationProvider = settings.FrameGenerationProvider or "mako"
-  if frameGenerationProvider == "mako" and makoConfigPath and MakoFrameGeneration then
+  hasChanged, settings.ShowRenderResolution = imgui.checkbox("Show render resolution", settings.ShowRenderResolution)
+  if hasChanged then saveSettings() end
+end
+
+local function drawFrameGenerationSettings()
+  local frameGenerationProvider = settings.FrameGenerationProvider
+  local isMakoAvailable = frameGenerationProvider == "mako" and makoConfigPath ~= nil and MakoFrameGeneration ~= nil
+  if isMakoAvailable then
     local wasFrameGenerationEnabled = settings.FrameGenerationEnabled
-    changed, settings.FrameGenerationEnabled = imgui.checkbox("Frame generation (MAKO)", wasFrameGenerationEnabled)
-    if changed then applyMakoFrameGeneration(settings.FrameGenerationEnabled, wasFrameGenerationEnabled) end
+    local hasChanged
+    hasChanged, settings.FrameGenerationEnabled = imgui.checkbox("Frame generation (MAKO)", wasFrameGenerationEnabled)
+    if hasChanged then applyMakoFrameGenerationEnabled(settings.FrameGenerationEnabled, wasFrameGenerationEnabled) end
   elseif frameGenerationProvider == "lsfg" then
     imgui.text("Frame generation: LSFG-VK")
   else
@@ -1445,6 +1695,15 @@ re.on_draw_ui(function()
   end
 
   if makoFrameGenerationError then imgui.text(makoFrameGenerationError) end
+end
+
+re.on_draw_ui(function()
+  if not imgui.tree_node("Steam Deck Performance") then return end
+
+  drawPopulationSettings()
+  drawSceneSettings()
+  drawResolutionSettings()
+  drawFrameGenerationSettings()
 
   imgui.tree_pop()
 end)

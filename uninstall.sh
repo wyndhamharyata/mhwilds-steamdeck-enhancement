@@ -2,11 +2,11 @@
 # Remove the Steam Deck Enhancement and its managed components.
 set -euo pipefail
 
-SOURCE="${BASH_SOURCE[0]:-$0}"
-ROOT="$(cd -- "$(dirname -- "$SOURCE")" && pwd -P)"
-STATE="${HOME}/.local/share/mhwilds-enhancement"
-GAME_DIR="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
-FSR_DIR="${HOME}/.local/share/fsr-switch/cyboman"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
+PROJECT_ROOT="$(cd -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd -P)"
+STATE_DIRECTORY="${HOME}/.local/share/mhwilds-enhancement"
+GAME_DIRECTORY="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
+FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/cyboman"
 IS_DRY_RUN=0
 
 print_usage() {
@@ -23,26 +23,26 @@ log() { printf '[mhwilds-enhancement] %s\n' "$*"; }
 die() { printf '[mhwilds-enhancement] ERROR: %s\n' "$*" >&2; exit 1; }
 
 ensure_helpers() {
-  if [ -f "$ROOT/find-game-dir.py" ] && [ -f "$ROOT/steam-launch-options.py" ]; then
+  if [ -f "$PROJECT_ROOT/find-game-dir.py" ] && [ -f "$PROJECT_ROOT/steam-launch-options.py" ]; then
 
     return
   fi
 
   command -v curl >/dev/null 2>&1 || die "Missing helper scripts and curl"
-  HELPER_DIR="$(mktemp -d)"
-  trap 'rm -rf "$HELPER_DIR"' EXIT
+  HELPER_DIRECTORY="$(mktemp -d)"
+  trap 'rm -rf "$HELPER_DIRECTORY"' EXIT
   curl -fsSL "https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/find-game-dir.py" \
-    -o "$HELPER_DIR/find-game-dir.py"
+    -o "$HELPER_DIRECTORY/find-game-dir.py"
   curl -fsSL "https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/steam-launch-options.py" \
-    -o "$HELPER_DIR/steam-launch-options.py"
-  ROOT="$HELPER_DIR"
+    -o "$HELPER_DIRECTORY/steam-launch-options.py"
+  PROJECT_ROOT="$HELPER_DIRECTORY"
 }
 
 parse_arguments() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --game-dir)
-        GAME_DIR="$2"
+        GAME_DIRECTORY="$2"
         shift 2
         ;;
       --dry-run)
@@ -61,20 +61,20 @@ parse_arguments() {
 }
 
 find_game_directory() {
-  if [ -n "${MHWILDS_DIR:-}" ] || [ -f "$GAME_DIR/MonsterHunterWilds.exe" ]; then
+  if [ -n "${MHWILDS_DIR:-}" ] || [ -f "$GAME_DIRECTORY/MonsterHunterWilds.exe" ]; then
 
     return
   fi
 
   local candidate
-  candidate="$(python3 "$ROOT/find-game-dir.py" "$HOME")"
+  candidate="$(python3 "$PROJECT_ROOT/find-game-dir.py" "$HOME")"
   if [ -n "$candidate" ]; then
-    GAME_DIR="$candidate"
+    GAME_DIRECTORY="$candidate"
 
     return
   fi
 
-  die "Game directory not found: $GAME_DIR. Use --game-dir PATH."
+  die "Game directory not found: $GAME_DIRECTORY. Use --game-dir PATH."
 }
 
 check_game_closed() {
@@ -116,8 +116,8 @@ stop_steam() {
   log "Closing Steam so the launch option can be cleared"
   steam -shutdown >/dev/null 2>&1 || true
 
-  local wait_seconds
-  for wait_seconds in $(seq 1 30); do
+  local attempt
+  for attempt in $(seq 1 30); do
     is_steam_running || return 0
     sleep 1
   done
@@ -137,17 +137,18 @@ clear_launch_options() {
       continue
     fi
 
-    python3 "$ROOT/steam-launch-options.py" "$vdf_file" "" || true
+    python3 "$PROJECT_ROOT/steam-launch-options.py" "$vdf_file" "" || true
   done
 }
 
 remove_game_files() {
-  local autorun="$GAME_DIR/reframework/autorun"
-  local data="$GAME_DIR/reframework/data"
-  local plugins="$GAME_DIR/reframework/plugins"
+  local autorun="$GAME_DIRECTORY/reframework/autorun"
+  local data="$GAME_DIRECTORY/reframework/data"
+  local plugins="$GAME_DIRECTORY/reframework/plugins"
 
   remove_path "$autorun/SteamDeckEnhancement.lua"
   remove_path "$autorun/MakoFrameGeneration.lua"
+  remove_path "$GAME_DIRECTORY/pak_mods/zz-fur-alpha.pak"
   remove_path "$autorun/More graphics options.lua"
   remove_path "$autorun/reframework-d2d.lua"
   remove_path "$plugins/object_culling.dll"
@@ -163,24 +164,24 @@ remove_game_files() {
     remove_path "$log_file"
   done
 
-  local dll
-  for dll in dinput8.dll dxgi.dll OptiScaler.ini amd_fidelityfx_dx12.dll \
+  local dll_name
+  for dll_name in dinput8.dll dxgi.dll OptiScaler.ini amd_fidelityfx_dx12.dll \
     amd_fidelityfx_upscaler_dx12.dll amd_fidelityfx_framegeneration_dx12.dll \
     amd_fidelityfx_vk.dll libxess.dll libxess_dx11.dll nvngx.dll nvapi64.dll \
     d3dcompiler_47.dll; do
-    remove_path "$GAME_DIR/$dll"
+    remove_path "$GAME_DIRECTORY/$dll_name"
   done
 
-  if [ -f "$GAME_DIR/config.ini" ]; then
+  if [ -f "$GAME_DIRECTORY/config.ini" ]; then
     if [ "$IS_DRY_RUN" -eq 1 ]; then
-      log "Would unlock: $GAME_DIR/config.ini"
+      log "Would unlock: $GAME_DIRECTORY/config.ini"
     else
-      chmod u+w "$GAME_DIR/config.ini"
-      log "Unlocked: $GAME_DIR/config.ini"
+      chmod u+w "$GAME_DIRECTORY/config.ini"
+      log "Unlocked: $GAME_DIRECTORY/config.ini"
     fi
   fi
 
-  remove_path "$FSR_DIR"
+  remove_path "$FSR_DIRECTORY"
 }
 
 remove_mako() {
@@ -202,10 +203,10 @@ remove_mako() {
 remove_state() {
   local directory
   for directory in cache mako optiscaler cyboman more-graphics; do
-    remove_path "$STATE/$directory"
+    remove_path "$STATE_DIRECTORY/$directory"
   done
 
-  remove_path "$STATE/launch-options.txt"
+  remove_path "$STATE_DIRECTORY/launch-options.txt"
 }
 
 main() {
@@ -214,7 +215,7 @@ main() {
   find_game_directory
   check_game_closed
 
-  log "Game: $GAME_DIR"
+  log "Game: $GAME_DIRECTORY"
   clear_launch_options
   remove_game_files
   remove_mako
@@ -226,7 +227,7 @@ main() {
     return
   fi
 
-  log "Uninstall complete. Backups were kept in: $STATE/backups"
+  log "Uninstall complete. Backups were kept in: $STATE_DIRECTORY/backups"
   log "The game's config.ini was kept and unlocked."
 }
 

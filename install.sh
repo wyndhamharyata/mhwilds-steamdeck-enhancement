@@ -2,16 +2,16 @@
 # Turnkey installer for Monster Hunter Wilds on SteamOS/Steam Deck.
 set -euo pipefail
 
-SOURCE="${BASH_SOURCE[0]:-$0}"
-ROOT="$(cd -- "$(dirname -- "$SOURCE")" && pwd -P)"
-STATE="${HOME}/.local/share/mhwilds-enhancement"
-GAME_DIR="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
-FSR_DIR="${HOME}/.local/share/fsr-switch/cyboman"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
+PROJECT_ROOT="$(cd -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd -P)"
+STATE_DIRECTORY="${HOME}/.local/share/mhwilds-enhancement"
+GAME_DIRECTORY="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
+FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/cyboman"
 WINEDLL_OVERRIDES='WINEDLLOVERRIDES="amdxc64=n,b;dinput8=n,b;dxgi=n,b"'
-LAUNCH=""
+LAUNCH_OPTIONS=""
 
 IS_DOWNLOAD_ENABLED=1
-FRAMEGEN="auto"
+FRAME_GENERATION_MODE="auto"
 
 print_usage() {
   cat <<'EOF'
@@ -34,11 +34,11 @@ parse_arguments() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --game-dir)
-        GAME_DIR="$2"
+        GAME_DIRECTORY="$2"
         shift 2
         ;;
       --framegen)
-        FRAMEGEN="$2"
+        FRAME_GENERATION_MODE="$2"
         shift 2
         ;;
       --offline)
@@ -57,15 +57,15 @@ parse_arguments() {
 }
 
 find_game_directory() {
-  if [ -n "${MHWILDS_DIR:-}" ] || [ -f "$GAME_DIR/MonsterHunterWilds.exe" ]; then
+  if [ -n "${MHWILDS_DIR:-}" ] || [ -f "$GAME_DIRECTORY/MonsterHunterWilds.exe" ]; then
 
     return
   fi
 
   local candidate
-  candidate="$(python3 "$ROOT/find-game-dir.py" "$HOME")"
+  candidate="$(python3 "$PROJECT_ROOT/find-game-dir.py" "$HOME")"
   if [ -n "$candidate" ]; then
-    GAME_DIR="$candidate"
+    GAME_DIRECTORY="$candidate"
 
     return
   fi
@@ -74,7 +74,7 @@ find_game_directory() {
                    /run/media/*/*/steamapps/common/MonsterHunterWilds \
                    /run/media/*/*/*/steamapps/common/MonsterHunterWilds; do
     if [ -f "$candidate/MonsterHunterWilds.exe" ]; then
-      GAME_DIR="$candidate"
+      GAME_DIRECTORY="$candidate"
 
       return
     fi
@@ -83,16 +83,16 @@ find_game_directory() {
 
 # A piped curl install has no local checkout. Fetch the packaged files once.
 fetch_packaged_files() {
-  if [ -f "$ROOT/autorun/SteamDeckEnhancement.lua" ] && [ -f "$ROOT/config/config.ini" ]; then
+  if [ -f "$PROJECT_ROOT/autorun/SteamDeckEnhancement.lua" ] && [ -f "$PROJECT_ROOT/config/config.ini" ]; then
 
     return
   fi
 
-  mkdir -p "$STATE/repo"
-  curl -fsSL -o "$STATE/repo/main.tar.gz" \
+  mkdir -p "$STATE_DIRECTORY/repo"
+  curl -fsSL -o "$STATE_DIRECTORY/repo/main.tar.gz" \
     https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/archive/refs/heads/main.tar.gz
-  tar -xzf "$STATE/repo/main.tar.gz" -C "$STATE/repo"
-  ROOT="$STATE/repo/mhwilds-steamdeck-enhancement-main"
+  tar -xzf "$STATE_DIRECTORY/repo/main.tar.gz" -C "$STATE_DIRECTORY/repo"
+  PROJECT_ROOT="$STATE_DIRECTORY/repo/mhwilds-steamdeck-enhancement-main"
 }
 
 check_requirements() {
@@ -100,8 +100,8 @@ check_requirements() {
     command -v "$tool" >/dev/null 2>&1 || die "Missing required tool: $tool"
   done
 
-  [ -d "$GAME_DIR" ] || die "Game directory not found: $GAME_DIR. Use --game-dir PATH."
-  [ -f "$GAME_DIR/MonsterHunterWilds.exe" ] || die "Not a Monster Hunter Wilds directory: $GAME_DIR. Use --game-dir PATH."
+  [ -d "$GAME_DIRECTORY" ] || die "Game directory not found: $GAME_DIRECTORY. Use --game-dir PATH."
+  [ -f "$GAME_DIRECTORY/MonsterHunterWilds.exe" ] || die "Not a Monster Hunter Wilds directory: $GAME_DIRECTORY. Use --game-dir PATH."
 
   if ps -eo comm 2>/dev/null | grep -qi '^MonsterHunter'; then
     die "Close Monster Hunter Wilds before installing"
@@ -109,15 +109,15 @@ check_requirements() {
 }
 
 setup_directories() {
-  AUTORUN="$GAME_DIR/reframework/autorun"
-  DATA="$GAME_DIR/reframework/data"
-  PLUGINS="$GAME_DIR/reframework/plugins"
-  CACHE="$STATE/cache"
-  BACKUP="$STATE/backups/$(date +%Y%m%d-%H%M%S)"
+  AUTORUN_DIRECTORY="$GAME_DIRECTORY/reframework/autorun"
+  DATA_DIRECTORY="$GAME_DIRECTORY/reframework/data"
+  PLUGINS_DIRECTORY="$GAME_DIRECTORY/reframework/plugins"
+  CACHE_DIRECTORY="$STATE_DIRECTORY/cache"
+  BACKUP_DIRECTORY="$STATE_DIRECTORY/backups/$(date +%Y%m%d-%H%M%S)"
 
-  mkdir -p "$AUTORUN" "$DATA" "$PLUGINS" "$CACHE" "$BACKUP"
-  log "Game: $GAME_DIR"
-  log "Backup: $BACKUP"
+  mkdir -p "$AUTORUN_DIRECTORY" "$DATA_DIRECTORY" "$PLUGINS_DIRECTORY" "$CACHE_DIRECTORY" "$BACKUP_DIRECTORY"
+  log "Game: $GAME_DIRECTORY"
+  log "Backup: $BACKUP_DIRECTORY"
 }
 
 find_release_asset_url() {
@@ -132,7 +132,7 @@ find_release_asset_url() {
     release_json="$(curl -fsSL "https://api.github.com/repos/${repository}/releases/tags/${release_tag}")"
   fi
 
-  download_url="$(printf '%s' "$release_json" | python3 "$ROOT/release-asset-url.py" "$asset_name")"
+  download_url="$(printf '%s' "$release_json" | python3 "$PROJECT_ROOT/release-asset-url.py" "$asset_name")"
   [ -n "$download_url" ] || die "Could not find release asset $asset_name in $repository"
 
   printf '%s' "$download_url"
@@ -142,22 +142,22 @@ download_file() {
   local download_url="$1"
   local file_name="$2"
 
-  if [ -s "$CACHE/$file_name" ]; then
+  if [ -s "$CACHE_DIRECTORY/$file_name" ]; then
     log "Cached: $file_name"
 
     return
   fi
 
   log "Downloading $file_name"
-  curl -fL --retry 3 -o "$CACHE/$file_name.part" "$download_url"
-  mv "$CACHE/$file_name.part" "$CACHE/$file_name"
+  curl -fL --retry 3 -o "$CACHE_DIRECTORY/$file_name.part" "$download_url"
+  mv "$CACHE_DIRECTORY/$file_name.part" "$CACHE_DIRECTORY/$file_name"
 }
 
 backup_if_present() {
   local file_path="$1"
 
   if [ -e "$file_path" ]; then
-    cp -a "$file_path" "$BACKUP/$(basename "$file_path")"
+    cp -a "$file_path" "$BACKUP_DIRECTORY/$(basename "$file_path")"
   fi
 }
 
@@ -175,7 +175,7 @@ download_assets() {
 
   download_file "$reframework_url" REFramework.zip
   download_file "$d2d_url" REFramework-D2D.zip
-  if [ "$FRAMEGEN" = mako ]; then
+  if [ "$FRAME_GENERATION_MODE" = mako ]; then
     download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.0.0/MAKO-Renderer-v5.0.0-linux.tar.xz" MAKO-Renderer-v5.0.0-linux.tar.xz
   fi
   download_file "$optiscaler_url" OptiScaler.7z
@@ -183,21 +183,21 @@ download_assets() {
 }
 
 remove_nexus_culler() {
-  rm -f "$PLUGINS/object_culling.dll" "$AUTORUN/More graphics options.lua"
-  rm -f "$DATA/detail_config.json" "$DATA/culling_plugin_config.txt"
+  rm -f "$PLUGINS_DIRECTORY/object_culling.dll" "$AUTORUN_DIRECTORY/More graphics options.lua"
+  rm -f "$DATA_DIRECTORY/detail_config.json" "$DATA_DIRECTORY/culling_plugin_config.txt"
 }
 
 install_reframework() {
   log "Installing REFramework"
-  unzip -p "$CACHE/REFramework.zip" dinput8.dll > "$GAME_DIR/dinput8.dll.tmp"
-  mv "$GAME_DIR/dinput8.dll.tmp" "$GAME_DIR/dinput8.dll"
+  unzip -p "$CACHE_DIRECTORY/REFramework.zip" dinput8.dll > "$GAME_DIRECTORY/dinput8.dll.tmp"
+  mv "$GAME_DIRECTORY/dinput8.dll.tmp" "$GAME_DIRECTORY/dinput8.dll"
 }
 
 # The render-resolution overlay uses REFramework's Direct2D drawing, which is a separate plugin.
 install_reframework_d2d() {
   log "Installing REFramework D2D"
-  unzip -o -q "$CACHE/REFramework-D2D.zip" -d "$GAME_DIR"
-  [ -f "$PLUGINS/reframework-d2d.dll" ] || die "reframework-d2d.dll missing from downloaded archive"
+  unzip -o -q "$CACHE_DIRECTORY/REFramework-D2D.zip" -d "$GAME_DIRECTORY"
+  [ -f "$PLUGINS_DIRECTORY/reframework-d2d.dll" ] || die "reframework-d2d.dll missing from downloaded archive"
 }
 
 install_optiscaler() {
@@ -208,49 +208,49 @@ install_optiscaler() {
   fi
 
   log "Installing OptiScaler as upscaler only"
-  rm -rf "$STATE/optiscaler"
-  mkdir -p "$STATE/optiscaler"
-  7z x -y -o"$STATE/optiscaler" "$CACHE/OptiScaler.7z" >/dev/null
+  rm -rf "$STATE_DIRECTORY/optiscaler"
+  mkdir -p "$STATE_DIRECTORY/optiscaler"
+  7z x -y -o"$STATE_DIRECTORY/optiscaler" "$CACHE_DIRECTORY/OptiScaler.7z" >/dev/null
 
   local optiscaler_dll optiscaler_root
-  optiscaler_dll="$(find "$STATE/optiscaler" -name OptiScaler.dll -print -quit)"
+  optiscaler_dll="$(find "$STATE_DIRECTORY/optiscaler" -name OptiScaler.dll -print -quit)"
   optiscaler_root="$(dirname "$optiscaler_dll")"
 
   [ -n "$optiscaler_dll" ] || die "OptiScaler.dll missing from downloaded archive"
 
-  cp -f "$optiscaler_root/OptiScaler.dll" "$GAME_DIR/dxgi.dll"
-  for dll in amd_fidelityfx_dx12.dll amd_fidelityfx_upscaler_dx12.dll amd_fidelityfx_framegeneration_dx12.dll amd_fidelityfx_vk.dll libxess.dll libxess_dx11.dll nvngx.dll nvapi64.dll d3dcompiler_47.dll; do
-    if [ -f "$optiscaler_root/$dll" ]; then
-      cp -f "$optiscaler_root/$dll" "$GAME_DIR/$dll"
+  cp -f "$optiscaler_root/OptiScaler.dll" "$GAME_DIRECTORY/dxgi.dll"
+  for dll_name in amd_fidelityfx_dx12.dll amd_fidelityfx_upscaler_dx12.dll amd_fidelityfx_framegeneration_dx12.dll amd_fidelityfx_vk.dll libxess.dll libxess_dx11.dll nvngx.dll nvapi64.dll d3dcompiler_47.dll; do
+    if [ -f "$optiscaler_root/$dll_name" ]; then
+      cp -f "$optiscaler_root/$dll_name" "$GAME_DIRECTORY/$dll_name"
     fi
   done
 }
 
 install_cyboman_fsr() {
   log "Installing cyboman FSR 4.1.2 Lite Lossy upscaler"
-  rm -rf "$STATE/cyboman"
-  mkdir -p "$STATE/cyboman" "$FSR_DIR"
-  7z x -y -o"$STATE/cyboman" "$CACHE/CybomanFSR.7z" >/dev/null
+  rm -rf "$STATE_DIRECTORY/cyboman"
+  mkdir -p "$STATE_DIRECTORY/cyboman" "$FSR_DIRECTORY"
+  7z x -y -o"$STATE_DIRECTORY/cyboman" "$CACHE_DIRECTORY/CybomanFSR.7z" >/dev/null
 
-  local lossy_dll="$STATE/cyboman/4.1.2l-lossy/amd_fidelityfx_upscaler_dx12.dll"
+  local lossy_dll="$STATE_DIRECTORY/cyboman/4.1.2l-lossy/amd_fidelityfx_upscaler_dx12.dll"
 
   [ -f "$lossy_dll" ] || die "4.1.2l-lossy upscaler DLL missing from cyboman archive"
 
-  backup_if_present "$FSR_DIR/amd_fidelityfx_upscaler_dx12.dll"
-  cp -f "$lossy_dll" "$FSR_DIR/amd_fidelityfx_upscaler_dx12.dll"
-  for dll in amd_fidelityfx_dx12.dll amd_fidelityfx_framegeneration_dx12.dll; do
-    if [ ! -e "$FSR_DIR/$dll" ] && [ -f "$GAME_DIR/$dll" ]; then
-      cp -f "$GAME_DIR/$dll" "$FSR_DIR/$dll"
+  backup_if_present "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll"
+  cp -f "$lossy_dll" "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll"
+  for dll_name in amd_fidelityfx_dx12.dll amd_fidelityfx_framegeneration_dx12.dll; do
+    if [ ! -e "$FSR_DIRECTORY/$dll_name" ] && [ -f "$GAME_DIRECTORY/$dll_name" ]; then
+      cp -f "$GAME_DIRECTORY/$dll_name" "$FSR_DIRECTORY/$dll_name"
     fi
   done
 }
 
 install_mako() {
   log "Installing MAKO Renderer 5.0.0"
-  rm -rf "$STATE/mako"
-  mkdir -p "$STATE/mako"
-  tar -xJf "$CACHE/MAKO-Renderer-v5.0.0-linux.tar.xz" -C "$STATE/mako"
-  MAKO_INSTALLER_ASSUME_YES=1 MAKO_INSTALLER_NO_LAUNCH=1 "$STATE/mako/Install MAKO Renderer"
+  rm -rf "$STATE_DIRECTORY/mako"
+  mkdir -p "$STATE_DIRECTORY/mako"
+  tar -xJf "$CACHE_DIRECTORY/MAKO-Renderer-v5.0.0-linux.tar.xz" -C "$STATE_DIRECTORY/mako"
+  MAKO_INSTALLER_ASSUME_YES=1 MAKO_INSTALLER_NO_LAUNCH=1 "$STATE_DIRECTORY/mako/Install MAKO Renderer"
 }
 
 write_mako_config() {
@@ -274,74 +274,80 @@ scaling_enabled = false
 adaptive = false
 base_fps_cap = 0
 EOF
-  ln -sfn "$HOME/.config/mako-render/conf.toml" "$DATA/mako-render-conf.toml"
+  ln -sfn "$HOME/.config/mako-render/conf.toml" "$DATA_DIRECTORY/mako-render-conf.toml"
 }
 
 install_consolidated_mod() {
   log "Installing consolidated REFramework mod"
   for retired_script in TurnTrim.lua GrassTrim.lua FarThrottle.lua LightTrim.lua ReduceZako.lua; do
-    if [ -e "$AUTORUN/$retired_script" ]; then
-      mv -f "$AUTORUN/$retired_script" "$BACKUP/$retired_script"
+    if [ -e "$AUTORUN_DIRECTORY/$retired_script" ]; then
+      mv -f "$AUTORUN_DIRECTORY/$retired_script" "$BACKUP_DIRECTORY/$retired_script"
       log "Retired merged script: $retired_script"
     fi
   done
 
-  cp -f "$ROOT/autorun/SteamDeckEnhancement.lua" "$AUTORUN/SteamDeckEnhancement.lua"
-  cp -f "$ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN/MakoFrameGeneration.lua"
-  cp -f "$ROOT/autorun/DensityCulling.lua" "$AUTORUN/DensityCulling.lua"
+  cp -f "$PROJECT_ROOT/autorun/SteamDeckEnhancement.lua" "$AUTORUN_DIRECTORY/SteamDeckEnhancement.lua"
+  cp -f "$PROJECT_ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN_DIRECTORY/MakoFrameGeneration.lua"
+  cp -f "$PROJECT_ROOT/autorun/DensityCulling.lua" "$AUTORUN_DIRECTORY/DensityCulling.lua"
+}
+
+install_fur_textures() {
+  log "Installing thickened fur and hair textures"
+  mkdir -p "$GAME_DIRECTORY/pak_mods"
+  cp -f "$PROJECT_ROOT/config/FurAlpha.pak" "$GAME_DIRECTORY/pak_mods/zz-fur-alpha.pak"
 }
 
 install_measured_config() {
   log "Installing measured configuration"
-  backup_if_present "$GAME_DIR/config.ini"
-  backup_if_present "$GAME_DIR/OptiScaler.ini"
-  [ -e "$GAME_DIR/config.ini" ] && chmod u+w "$GAME_DIR/config.ini"
-  cp -f "$ROOT/config/config.ini" "$GAME_DIR/config.ini"
+  backup_if_present "$GAME_DIRECTORY/config.ini"
+  backup_if_present "$GAME_DIRECTORY/OptiScaler.ini"
+  [ -e "$GAME_DIRECTORY/config.ini" ] && chmod u+w "$GAME_DIRECTORY/config.ini"
+  cp -f "$PROJECT_ROOT/config/config.ini" "$GAME_DIRECTORY/config.ini"
   # The game rewrites config.ini on exit from the settings in the synced profile save.
-  chmod a-w "$GAME_DIR/config.ini"
-  cp -f "$ROOT/config/OptiScaler.ini" "$GAME_DIR/OptiScaler.ini"
+  chmod a-w "$GAME_DIRECTORY/config.ini"
+  cp -f "$PROJECT_ROOT/config/OptiScaler.ini" "$GAME_DIRECTORY/OptiScaler.ini"
 
-  backup_if_present "$DATA/SteamDeckEnhancement.json"
-  cp -f "$ROOT/config/SteamDeckEnhancement.json" "$DATA/SteamDeckEnhancement.json"
+  backup_if_present "$DATA_DIRECTORY/SteamDeckEnhancement.json"
+  cp -f "$PROJECT_ROOT/config/SteamDeckEnhancement.json" "$DATA_DIRECTORY/SteamDeckEnhancement.json"
 }
 
 link_cyboman_paths() {
-  if [ ! -f "$FSR_DIR/amd_fidelityfx_upscaler_dx12.dll" ]; then
+  if [ ! -f "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll" ]; then
     log "cyboman FSR files not found; OptiScaler will use its bundled FFX files"
 
     return
   fi
 
-  python3 "$ROOT/link-cyboman-paths.py" "$FSR_DIR" "$GAME_DIR/OptiScaler.ini"
+  python3 "$PROJECT_ROOT/link-cyboman-paths.py" "$FSR_DIRECTORY" "$GAME_DIRECTORY/OptiScaler.ini"
   log "Linked cyboman FSR 4.1.2 Lite Lossy files"
 }
 
 configure_frame_generation() {
-  case "$FRAMEGEN" in
+  case "$FRAME_GENERATION_MODE" in
     auto)
       if [ -x "$HOME/lsfg" ] && [ -f "$HOME/.local/lib/liblsfg-vk.so" ]; then
-        FRAMEGEN=lsfg
+        FRAME_GENERATION_MODE=lsfg
       else
-        FRAMEGEN=mako
+        FRAME_GENERATION_MODE=mako
       fi
       ;;
     mako|lsfg|none) ;;
-    *) die "Unknown frame generator: $FRAMEGEN" ;;
+    *) die "Unknown frame generator: $FRAME_GENERATION_MODE" ;;
   esac
 
-  if [ "$FRAMEGEN" = lsfg ] && { [ ! -x "$HOME/lsfg" ] || [ ! -f "$HOME/.local/lib/liblsfg-vk.so" ]; }; then
+  if [ "$FRAME_GENERATION_MODE" = lsfg ] && { [ ! -x "$HOME/lsfg" ] || [ ! -f "$HOME/.local/lib/liblsfg-vk.so" ]; }; then
     die "LSFG not found. Install Decky LSFG-VK and Lossless Scaling first."
   fi
 
-  case "$FRAMEGEN" in
-    mako) LAUNCH="$WINEDLL_OVERRIDES ~/.local/bin/mako-launch %command%" ;;
-    lsfg) LAUNCH="$WINEDLL_OVERRIDES ~/lsfg %command%" ;;
-    none) LAUNCH="$WINEDLL_OVERRIDES %command%" ;;
+  case "$FRAME_GENERATION_MODE" in
+    mako) LAUNCH_OPTIONS="$WINEDLL_OVERRIDES ~/.local/bin/mako-launch %command%" ;;
+    lsfg) LAUNCH_OPTIONS="$WINEDLL_OVERRIDES ~/lsfg %command%" ;;
+    none) LAUNCH_OPTIONS="$WINEDLL_OVERRIDES %command%" ;;
   esac
 }
 
 set_frame_generation_provider() {
-  python3 - "$DATA/SteamDeckEnhancement.json" "$FRAMEGEN" <<'PY'
+  python3 - "$DATA_DIRECTORY/SteamDeckEnhancement.json" "$FRAME_GENERATION_MODE" <<'PY'
 import json
 import sys
 path, provider = sys.argv[1], sys.argv[2]
@@ -355,7 +361,7 @@ PY
 }
 
 report_frame_generation() {
-  case "$FRAMEGEN" in
+  case "$FRAME_GENERATION_MODE" in
     mako) log "Frame generation: MAKO" ;;
     lsfg) log "Frame generation: existing Decky LSFG-VK" ;;
     none) log "Frame generation: disabled" ;;
@@ -376,8 +382,8 @@ stop_steam() {
   log "Closing Steam so the launch option sticks"
   steam -shutdown >/dev/null 2>&1 || true
 
-  local wait_seconds
-  for wait_seconds in $(seq 1 30); do
+  local attempt
+  for attempt in $(seq 1 30); do
     is_steam_running || return 0
     sleep 1
   done
@@ -386,21 +392,21 @@ stop_steam() {
 }
 
 patch_launch_options() {
-  printf '%s\n' "$LAUNCH" > "$STATE/launch-options.txt"
+  printf '%s\n' "$LAUNCH_OPTIONS" > "$STATE_DIRECTORY/launch-options.txt"
   stop_steam
 
-  local was_launch_option_patched=0 vdf_file
+  local is_launch_option_patched=0 vdf_file
 
   for vdf_file in "$HOME"/.local/share/Steam/userdata/*/config/localconfig.vdf; do
     [ -f "$vdf_file" ] || continue
     backup_if_present "$vdf_file"
-    if python3 "$ROOT/steam-launch-options.py" "$vdf_file" "$LAUNCH"; then
-      was_launch_option_patched=1
+    if python3 "$PROJECT_ROOT/steam-launch-options.py" "$vdf_file" "$LAUNCH_OPTIONS"; then
+      is_launch_option_patched=1
     fi
   done
 
-  if [ "$was_launch_option_patched" -eq 0 ]; then
-    log "Could not edit Steam launch options automatically. Set them manually to: $LAUNCH"
+  if [ "$is_launch_option_patched" -eq 0 ]; then
+    log "Could not edit Steam launch options automatically. Set them manually to: $LAUNCH_OPTIONS"
   fi
 }
 
@@ -419,12 +425,13 @@ main() {
   install_reframework_d2d
   install_optiscaler
   install_cyboman_fsr
-  if [ "$FRAMEGEN" = mako ]; then
+  if [ "$FRAME_GENERATION_MODE" = mako ]; then
     install_mako
     write_mako_config
   fi
 
   install_consolidated_mod
+  install_fur_textures
   install_measured_config
   set_frame_generation_provider
   link_cyboman_paths

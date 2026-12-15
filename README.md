@@ -37,7 +37,8 @@ To pick the frame generator yourself, add `--framegen mako`, `--framegen lsfg` o
 | Upscaler | FSR 4.1.2 Lite Lossy | 
 | Frame generation | MAKO, or LSFG-VK when installed | 
 | Scenery culling | On | 
-| Small monsters and endemic life | reduce their quantity to just 1/4 (25%). Can be adjusted in game | 
+| Small monsters and endemic life | reduce their quantity to just 1/4 (25%). Can be adjusted in game |
+| Fur and hair | Thicker hair and fur card alpha on Arkveld, Uth Duna, Doshaguma, Blangonga and Congalala |
 | Fog and sky | Simplified View |
 
 ## Controls
@@ -50,6 +51,7 @@ Open `Steam Deck Performance` in the REFramework menu.
 | Wildlife kept (%) | 25 |
 | Thin grass | On |
 | Cull repeated props | On |
+| Distant animation decimation | On |
 | Dynamic resolution | On |
 | Show render resolution | Off |
 | Frame generation | Toggle-able when use MAKO, if you use LSFG, control it via the Decky Plugin |
@@ -98,8 +100,8 @@ The mod checks frame time every frame and changes the upscaler level to stay nea
 |---|---|---|
 | Lowest level | Ultra Performance | Max Performance |
 | Highest level | Balanced | Max Quality |
-| Drops resolution at | 34 ms | 37 ms |
-| Raises resolution below | 31 ms | 35 ms |
+| Drops resolution at | 34 ms | 40 ms |
+| Raises resolution below | 33 ms | 36 ms |
 
 </details>
 
@@ -112,12 +114,13 @@ These are applied once when an area loads. They are engine-wide settings, not pe
 |---|---|
 | Mesh LOD | Bias 1 |
 | SpeedTree LOD | Bias 2, streaming minimum LOD 5 |
-| Shadows | Shadow map 218, filter 0 |
+| Shadows | Shadow map 218, filter 0, contact shadows off |
 | Small objects | Culling ratio 24 |
 | Sampling | Texture sampler bias 1.016 |
+| Texture streaming protection | Switch 2 rows: finer mips and LODs near the camera (mip 1 / LOD 1 to 10 m) |
 | Global illumination | Point cloud minimum LOD 0, base distance 8 m, probes use lower voxel and radiance resolution |
 | Ground streaming | At most 2 clipmap bakes and 12 page uploads per frame, so the work is spread across frames |
-| Post-processing | Sharpness 0.431, vignette 2, temporal AA 5, film grain off |
+| Post-processing | Sharpness 0.431, TAA manual with jitter, vignette off, film grain off, bloom off |
 | Fog | Start 30 m, density 0.65 |
 | Sky | Simplified clouds, fewer cloud steps while the camera turns |
 
@@ -128,12 +131,12 @@ These are applied once when an area loads. They are engine-wide settings, not pe
 
 When an area loads, the mod goes through the scene and thins out things that are far away or repeated a lot.
 
-- Grass and foliage: density is 0.5 instead of stock 0.8. Grass doesn't cast shadows and only a few foliage passes stay on. Grass farther than 100 m from the camera stays hidden.
-- Repeated props: copies of the same prop are grouped together. A group needs 5 copies within 15 m. At `CullAmount: 10`, up to 50% of the group is hidden and at least 2 copies always stay visible.
+- Grass and foliage: density is 0.24 instead of stock 0.8. Grass doesn't cast shadows and only a few foliage passes stay on. Grass farther than 100 m from the camera stays hidden.
+- Repeated props: copies of the same prop are grouped together. A group needs 5 copies within 15 m. At `CullAmount: 14`, up to 70% of the group is hidden and at least 2 copies always stay visible.
 - Never culled: `sm13_` (climbable path vines), `Vine`, `Liana`, grass, the player, and anything within 1 m of the world origin.
 - Lights: time-of-day lights with zero intensity are turned off, and fill lights don't cast shadows. Monster and effect lights are not touched.
 
-`CullAmount` goes from `1` (hide 5% of a group) to `10` (hide 50%). `0` turns it off. Everything is restored when the area changes or the script resets. If `LogCulledNames` is on, the names are written to `reframework/data/CulledNames.txt` on the next map load.
+`CullAmount` goes from `1` (hide 5% of a group) to `14` (hide 70%). `0` turns it off. Everything is restored when the area changes or the script resets. If `LogCulledNames` is on, the names are written to `reframework/data/CulledNames.txt` on the next map load.
 
 </details>
 
@@ -141,8 +144,11 @@ When an area loads, the mod goes through the scene and thins out things that are
 <summary>Characters and effects</summary>
 
 - Small monsters and wildlife are reduced to a percentage, per area.
-- Quest targets are never removed. The boss is tracked by distance, so it stays over background creatures.
+- Quest targets are never removed. Every enemy is tracked by distance: past 60 m it updates every third frame, past 100 m every eighth frame. Quest targets are exempt.
+- The boss is tracked by distance, so it stays over background creatures.
 - Particle effects are thinned by multiplying the spawn volume ratio by 0.465.
+- Monster fur and hair materials turn off temporal dithering when they awake, so strand tips do not stipple at low resolution.
+- A pak mod replaces the fur and hair card ATOS textures for Arkveld, Uth Duna, Doshaguma, Blangonga and Congalala with a slightly dilated alpha mask, for thicker strands at low render resolution.
 
 </details>
 
