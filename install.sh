@@ -176,7 +176,7 @@ download_assets() {
   download_file "$reframework_url" REFramework.zip
   download_file "$d2d_url" REFramework-D2D.zip
   if [ "$FRAME_GENERATION_MODE" = mako ]; then
-    download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.0.0/MAKO-Renderer-v5.0.0-linux.tar.xz" MAKO-Renderer-v5.0.0-linux.tar.xz
+    download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.5.0/MAKO-Renderer-v5.5.0-linux.tar.xz" MAKO-Renderer-v5.5.0-linux.tar.xz
   fi
   download_file "$optiscaler_url" OptiScaler.7z
   download_file "$cyboman_url" CybomanFSR.7z
@@ -246,10 +246,10 @@ install_cyboman_fsr() {
 }
 
 install_mako() {
-  log "Installing MAKO Renderer 5.0.0"
+  log "Installing MAKO Renderer 5.5.0"
   rm -rf "$STATE_DIRECTORY/mako"
   mkdir -p "$STATE_DIRECTORY/mako"
-  tar -xJf "$CACHE_DIRECTORY/MAKO-Renderer-v5.0.0-linux.tar.xz" -C "$STATE_DIRECTORY/mako"
+  tar -xJf "$CACHE_DIRECTORY/MAKO-Renderer-v5.5.0-linux.tar.xz" -C "$STATE_DIRECTORY/mako"
   MAKO_INSTALLER_ASSUME_YES=1 MAKO_INSTALLER_NO_LAUNCH=1 "$STATE_DIRECTORY/mako/Install MAKO Renderer"
 }
 
