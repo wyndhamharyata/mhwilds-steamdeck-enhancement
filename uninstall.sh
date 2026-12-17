@@ -148,6 +148,7 @@ remove_game_files() {
 
   remove_path "$autorun/SteamDeckEnhancement.lua"
   remove_path "$autorun/MakoFrameGeneration.lua"
+  remove_path "$autorun/OverlayLayout.lua"
   remove_path "$GAME_DIRECTORY/pak_mods/zz-fur-alpha.pak"
   remove_path "$autorun/More graphics options.lua"
   remove_path "$autorun/reframework-d2d.lua"

@@ -27,6 +27,8 @@ if settings.DynamicResolutionClimbCooldownSeconds == nil then settings.DynamicRe
 
 local hasMakoModule, makoFrameGenerationModule = pcall(require, "MakoFrameGeneration")
 local MakoFrameGeneration = hasMakoModule and makoFrameGenerationModule or nil
+local hasOverlayLayout, overlayLayoutModule = pcall(require, "OverlayLayout")
+local OverlayLayout = hasOverlayLayout and overlayLayoutModule or nil
 
 local function saveSettings()
   json.dump_file("SteamDeckEnhancement.json", settings)
@@ -222,7 +224,15 @@ local function updateMonsterDitherCatchUp()
   end
 
   local meshes = monsterDitherCatchUp.meshes
-  local lastMeshIndex = meshes:get_size() - 1
+  local isSizeReadable, meshCount = pcall(function() return meshes:get_size() end)
+  if not isSizeReadable or type(meshCount) ~= "number" then
+    monsterDitherCatchUp.isDone = true
+    monsterDitherCatchUp.meshes = nil
+
+    return
+  end
+
+  local lastMeshIndex = meshCount - 1
   if monsterDitherCatchUp.nextMeshIndex > lastMeshIndex then
     monsterDitherCatchUp.isDone = true
     monsterDitherCatchUp.meshes = nil
@@ -232,7 +242,8 @@ local function updateMonsterDitherCatchUp()
 
   local batchEndIndex = math.min(monsterDitherCatchUp.nextMeshIndex + 128, lastMeshIndex)
   for meshIndex = monsterDitherCatchUp.nextMeshIndex, batchEndIndex do
-    pcall(disableMonsterFurDither, meshes:get_element(meshIndex))
+    local isMeshReadable, mesh = pcall(function() return meshes:get_element(meshIndex) end)
+    if isMeshReadable then pcall(disableMonsterFurDither, mesh) end
   end
   monsterDitherCatchUp.nextMeshIndex = batchEndIndex + 1
 end
@@ -1561,17 +1572,16 @@ if onSceneLoad then
   pcall(sdk.hook, onSceneLoad, function()
     state.isScanNeeded = true
     postFx.isReady = false
+    monsterDitherCatchUp.isDone = false
+    monsterDitherCatchUp.meshes = nil
+    monsterDitherCatchUp.nextMeshIndex = 0
   end)
 end
 
-local OVERLAY_FONT_FAMILY = "Noto Sans Medium"
-local OVERLAY_FONT_SIZE_PIXELS = 14
+local OVERLAY_FONT_FAMILIES = { "Noto Sans Medium", "Segoe UI" }
 local OVERLAY_TEXT_COLOR = 0xF2FFFFFF
 local OVERLAY_SHADOW_COLOR = 0xB3000000
-local OVERLAY_RIGHT_EDGE_PIXELS = 1240
-local OVERLAY_TOP_Y_PIXELS = 738
 local OVERLAY_CHARACTER_WIDTH_RATIO = 0.55
-local OUTPUT_ASPECT_RATIO = 9 / 16
 -- The game's HUD text carries a dark outline, which a single offset copy does not read as.
 local OVERLAY_SHADOW_OFFSETS_PIXELS = {
   { -1, -1 }, { 0, -1 }, { 1, -1 },
@@ -1580,53 +1590,72 @@ local OVERLAY_SHADOW_OFFSETS_PIXELS = {
 }
 
 local overlay = {
-  font = nil,
+  fonts = {},
   renderer = sdk.get_native_singleton("via.render.Renderer"),
   rendererType = sdk.find_type_definition("via.render.Renderer"),
 }
 
-local function readOutputWidthPixels()
-  if not overlay.renderer then return nil end
+local function readOutputSizePixels()
+  if not overlay.renderer then return nil, nil end
 
   local isReadable, resolution = pcall(sdk.call_native_func, overlay.renderer, overlay.rendererType, "get_NormalWindowResolution")
-  if not isReadable or not resolution then return nil end
+  if not isReadable or not resolution then return nil, nil end
 
-  return resolution.x
+  local widthPixels = tonumber(resolution.x)
+  local heightPixels = tonumber(resolution.y)
+  if not widthPixels or not heightPixels then return nil, nil end
+
+  return widthPixels, heightPixels
+end
+
+local function findOverlayFont(fontHeightPixels)
+  local font = overlay.fonts[fontHeightPixels]
+  if font then return font end
+
+  for _, fontFamily in ipairs(OVERLAY_FONT_FAMILIES) do
+    local isFontLoaded, loadedFont = pcall(d2d.Font.new, fontFamily, fontHeightPixels, false, false)
+    if isFontLoaded and loadedFont then
+      overlay.fonts[fontHeightPixels] = loadedFont
+
+      return loadedFont
+    end
+  end
+
+  return nil
 end
 
 local function drawRenderResolution()
-  if not settings.ShowRenderResolution then return end
+  if not settings.ShowRenderResolution or not OverlayLayout then return end
 
   local level = readUpscalingLevel()
   local scale = level and UPSCALING_RENDER_SCALE_BY_LEVEL[level]
   local label = level and UPSCALING_LABEL_BY_LEVEL[level]
-  local outputWidthPixels = readOutputWidthPixels()
-  local canDraw = scale and label and outputWidthPixels
+  local outputWidthPixels, outputHeightPixels = readOutputSizePixels()
+  local canDraw = scale and label and outputWidthPixels and outputHeightPixels
   if not canDraw then return end
 
-  local renderWidthPixels = math.floor(outputWidthPixels * scale + 0.5)
-  local renderHeightPixels = math.floor(outputWidthPixels * OUTPUT_ASPECT_RATIO * scale + 0.5)
+  local layout = OverlayLayout.calculate(outputWidthPixels, outputHeightPixels)
+  local renderWidthPixels = math.floor(layout.pictureWidthPixels * scale + 0.5)
+  local renderHeightPixels = math.floor(layout.pictureHeightPixels * scale + 0.5)
   local text = string.format("%s  %d×%d  %d%%", label, renderWidthPixels, renderHeightPixels, math.floor(scale * 100 + 0.5))
 
-  if not overlay.font then
-    local isFontLoaded, font = pcall(d2d.Font.new, OVERLAY_FONT_FAMILY, OVERLAY_FONT_SIZE_PIXELS, false, false)
-    if not isFontLoaded then return end
+  local font = findOverlayFont(layout.fontHeightPixels)
+  if not font then return end
 
-    overlay.font = font
-  end
-
-  local isMeasured, textWidthPixels = pcall(function() return overlay.font:measure(text) end)
+  local isMeasured, textWidthPixels = pcall(function() return font:measure(text) end)
   if not isMeasured or not textWidthPixels then
-    textWidthPixels = (utf8.len(text) or #text) * OVERLAY_FONT_SIZE_PIXELS * OVERLAY_CHARACTER_WIDTH_RATIO
+    textWidthPixels = (utf8.len(text) or #text) * layout.fontHeightPixels * OVERLAY_CHARACTER_WIDTH_RATIO
   end
 
-  local xPixels = math.floor(OVERLAY_RIGHT_EDGE_PIXELS - textWidthPixels)
+  local xPixels = math.floor(layout.rightEdgePixels - textWidthPixels)
+  local shadowOffsetPixels = layout.shadowOffsetPixels
 
   for _, offset in ipairs(OVERLAY_SHADOW_OFFSETS_PIXELS) do
-    d2d.text(overlay.font, text, xPixels + offset[1], OVERLAY_TOP_Y_PIXELS + offset[2], OVERLAY_SHADOW_COLOR)
+    d2d.text(font, text, xPixels + offset[1] * shadowOffsetPixels,
+      layout.topYPixels + offset[2] * shadowOffsetPixels, OVERLAY_SHADOW_COLOR)
   end
 
-  d2d.text(overlay.font, text, xPixels, OVERLAY_TOP_Y_PIXELS, OVERLAY_TEXT_COLOR)
+  d2d.text(font, text, xPixels, layout.topYPixels, OVERLAY_TEXT_COLOR)
 end
 
 if d2d and d2d.register then
@@ -1698,7 +1727,7 @@ local function drawFrameGenerationSettings()
 end
 
 re.on_draw_ui(function()
-  if not imgui.tree_node("Steam Deck Performance") then return end
+  if not imgui.tree_node("Wilds Performance") then return end
 
   drawPopulationSettings()
   drawSceneSettings()

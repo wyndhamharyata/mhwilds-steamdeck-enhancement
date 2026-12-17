@@ -1,6 +1,6 @@
 # Monster Hunter Wilds: Steam Deck Enhancement
 
-A REFramework Lua mod and a shell installer for Monster Hunter Wilds on the Steam Deck. The goal is to both improve perceptive visual and stability of the FPS, targetting 30 FPS and framegen-ed to 60 FPS. 
+A REFramework Lua mod with installers for Monster Hunter Wilds on the Steam Deck and Windows. The goal is to both improve perceptive visual and stability of the FPS, targetting 30 FPS and framegen-ed to 60 FPS.
 | | | |
 |---|---|---|
 | [![Monster Hunter Wilds on Steam Deck](https://img.youtube.com/vi/24CGbJpu82Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=24CGbJpu82Y) | [![Monster Hunter Wilds on Steam Deck vs Lowest preset](https://img.youtube.com/vi/A4y6qX04epY/maxresdefault.jpg)](https://www.youtube.com/watch?v=A4y6qX04epY) | [![Dynamic resolution demo](https://img.youtube.com/vi/sERTwI-hfk8/maxresdefault.jpg)](https://youtu.be/sERTwI-hfk8) |
@@ -28,6 +28,40 @@ curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/r
 
 To pick the frame generator yourself, add `--framegen mako`, `--framegen lsfg` or `--framegen none`.
 
+### Windows
+
+Windows uses the same REFramework scripts and fur pak with a native installer. It needs PowerShell 5.1 and either `tar.exe` from Windows 10 1803 / Windows 11 or 7-Zip for the `.7z` archives.
+
+1. Close Monster Hunter Wilds.
+2. Open PowerShell.
+3. Run this:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.ps1').Content))"
+```
+
+The script installs REFramework, REFramework D2D, OptiScaler, the matching cyboman FSR 4.1.2 Lite Lossy upscaler on supporting AMD cards, the mod scripts, and the fur texture pak. It detects the GPU, sets `Dxgi = false` and `Fsr4Preset = 4` in `OptiScaler.ini`, and sets `FrameGenerationProvider` to `none`. MAKO and LSFG-VK are Linux-only, so frame generation is left to the OptiScaler overlay or external tools such as Lossless Scaling.
+
+4. Launch the game. On Nvidia set the in-game Upscaling option to DLSS; on AMD and Intel set it to FSR 3.1.
+
+If the game is not in the default Steam library, pass the path like this:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.ps1').Content)) -GameDir 'D:\SteamLibrary\steamapps\common\MonsterHunterWilds'"
+```
+
+Use `-Gpu amd`, `-Gpu nvidia` or `-Gpu intel` to override GPU detection, and `-Offline` to reuse cached downloads. If you downloaded this repository, `powershell -ExecutionPolicy Bypass -File .\install.ps1` works too.
+
+The Windows installer does not overwrite `config.ini`, because the bundled one contains Steam Deck display and GPU values. Set display and graphics options in game, including the Upscaling option. No Steam launch options are needed on Windows. REFramework and OptiScaler both use Insert by default, so change one in its settings.
+
+To remove the installed Windows files:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/uninstall.ps1').Content))"
+```
+
+Add `-DryRun` to see what would be removed. Backups are kept in `%LOCALAPPDATA%\mhwilds-enhancement\backups`.
+
 ## What changes
 
 | Area | Default | 
@@ -43,7 +77,7 @@ To pick the frame generator yourself, add `--framegen mako`, `--framegen lsfg` o
 
 ## Controls
 
-Open `Steam Deck Performance` in the REFramework menu.
+Open `Wilds Performance` in the REFramework menu.
 
 | Setting | Default |
 |---|---:|
@@ -155,14 +189,14 @@ When an area loads, the mod goes through the scene and thins out things that are
 <details>
 <summary>Frame generation</summary>
 
-MAKO is toggled by editing its config at `~/.config/mako-render/conf.toml`. If the write fails, the old value is put back. LSFG-VK can't be controlled from Lua, so the mod only shows its state and the switching is done in the Decky plugin.
+MAKO is toggled by editing its config at `~/.config/mako-render/conf.toml`. If the write fails, the old value is put back. LSFG-VK can't be controlled from Lua, so the mod only shows its state and the switching is done in the Decky plugin. MAKO and LSFG-VK are Linux-only, so on Windows frame generation starts off and is controlled by OptiScaler or an external tool.
 
 </details>
 
 <details>
 <summary>Resolution readout</summary>
 
-This reads the upscaling level and the window width, turns it into the preset name and scale, and draws it with REFramework Direct2D. It's 14 px `Noto Sans Medium`, right-aligned under the item bar, with a 1 px outline. It stays inside the 16:9 picture instead of the letterbox bar, so LSFG can still detect the game area.
+This reads the upscaling level and the window size, turns it into the preset name and scale, and draws it with REFramework Direct2D. It scales with the 16:9 picture and uses `Noto Sans Medium`, falling back to `Segoe UI` on Windows, right-aligned under the item bar, with an outline. It stays inside the 16:9 picture instead of the letterbox bar, so LSFG can still detect the game area.
 
 </details>
 

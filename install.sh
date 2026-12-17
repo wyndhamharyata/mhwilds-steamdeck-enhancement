@@ -289,6 +289,7 @@ install_consolidated_mod() {
   cp -f "$PROJECT_ROOT/autorun/SteamDeckEnhancement.lua" "$AUTORUN_DIRECTORY/SteamDeckEnhancement.lua"
   cp -f "$PROJECT_ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN_DIRECTORY/MakoFrameGeneration.lua"
   cp -f "$PROJECT_ROOT/autorun/DensityCulling.lua" "$AUTORUN_DIRECTORY/DensityCulling.lua"
+  cp -f "$PROJECT_ROOT/autorun/OverlayLayout.lua" "$AUTORUN_DIRECTORY/OverlayLayout.lua"
 }
 
 install_fur_textures() {
