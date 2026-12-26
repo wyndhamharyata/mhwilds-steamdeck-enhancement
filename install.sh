@@ -290,6 +290,7 @@ install_consolidated_mod() {
   cp -f "$PROJECT_ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN_DIRECTORY/MakoFrameGeneration.lua"
   cp -f "$PROJECT_ROOT/autorun/DensityCulling.lua" "$AUTORUN_DIRECTORY/DensityCulling.lua"
   cp -f "$PROJECT_ROOT/autorun/OverlayLayout.lua" "$AUTORUN_DIRECTORY/OverlayLayout.lua"
+  cp -f "$PROJECT_ROOT/autorun/OilwellBasinLite.lua" "$AUTORUN_DIRECTORY/OilwellBasinLite.lua"
 }
 
 install_fur_textures() {
@@ -303,10 +304,25 @@ install_measured_config() {
   backup_if_present "$GAME_DIRECTORY/config.ini"
   backup_if_present "$GAME_DIRECTORY/OptiScaler.ini"
   [ -e "$GAME_DIRECTORY/config.ini" ] && chmod u+w "$GAME_DIRECTORY/config.ini"
-  cp -f "$PROJECT_ROOT/config/config.ini" "$GAME_DIRECTORY/config.ini"
-  # The game rewrites config.ini on exit from the settings in the synced profile save.
-  chmod a-w "$GAME_DIRECTORY/config.ini"
-  cp -f "$PROJECT_ROOT/config/OptiScaler.ini" "$GAME_DIRECTORY/OptiScaler.ini"
+  if is_lcd_deck; then
+    local config_temp="$GAME_DIRECTORY/config.ini.lcd.tmp"
+    local optiscaler_temp="$GAME_DIRECTORY/OptiScaler.ini.lcd.tmp"
+    log "Steam Deck LCD detected: removing OLED hardware values from config"
+    cp -f "$PROJECT_ROOT/config/config.ini" "$config_temp"
+    cp -f "$PROJECT_ROOT/config/OptiScaler.ini" "$optiscaler_temp"
+    if ! python3 "$PROJECT_ROOT/strip-lcd-config.py" "$config_temp" "$optiscaler_temp"; then
+      rm -f "$config_temp" "$optiscaler_temp"
+      die "Could not prepare Steam Deck LCD configuration"
+    fi
+    mv -f "$config_temp" "$GAME_DIRECTORY/config.ini"
+    mv -f "$optiscaler_temp" "$GAME_DIRECTORY/OptiScaler.ini"
+    chmod u+w "$GAME_DIRECTORY/config.ini"
+  else
+    cp -f "$PROJECT_ROOT/config/config.ini" "$GAME_DIRECTORY/config.ini"
+    cp -f "$PROJECT_ROOT/config/OptiScaler.ini" "$GAME_DIRECTORY/OptiScaler.ini"
+    # The game rewrites config.ini on exit from the settings in the synced profile save.
+    chmod a-w "$GAME_DIRECTORY/config.ini"
+  fi
 
   backup_if_present "$DATA_DIRECTORY/SteamDeckEnhancement.json"
   cp -f "$PROJECT_ROOT/config/SteamDeckEnhancement.json" "$DATA_DIRECTORY/SteamDeckEnhancement.json"
@@ -367,6 +383,17 @@ report_frame_generation() {
     lsfg) log "Frame generation: existing Decky LSFG-VK" ;;
     none) log "Frame generation: disabled" ;;
   esac
+}
+
+is_lcd_deck() {
+  local product_name="" product_name_file
+  for product_name_file in /sys/class/dmi/id/product_name /sys/devices/virtual/dmi/id/product_name; do
+    if [ -r "$product_name_file" ]; then
+      product_name="$(tr -d '\n\r' < "$product_name_file")"
+      [ -n "$product_name" ] && break
+    fi
+  done
+  [ "$product_name" = "Jupiter" ]
 }
 
 is_steam_running() {

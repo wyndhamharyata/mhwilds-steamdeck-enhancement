@@ -71,7 +71,7 @@ Add `-DryRun` to see what would be removed. Backups are kept in `%LOCALAPPDATA%\
 | Upscaler | FSR 4.1.2 Lite Lossy | 
 | Frame generation | MAKO, or LSFG-VK when installed | 
 | Scenery culling | On | 
-| Small monsters and endemic life | reduce their quantity to just 1/4 (25%). Can be adjusted in game |
+| Endemic life | kept by default. Can be reduced in game |
 | Fur and hair | Thicker hair and fur card alpha on Arkveld, Uth Duna, Doshaguma, Blangonga and Congalala |
 | Fog and sky | Simplified View |
 
@@ -81,8 +81,7 @@ Open `Wilds Performance` in the REFramework menu.
 
 | Setting | Default |
 |---|---:|
-| Small monsters kept (%) | 25 |
-| Wildlife kept (%) | 25 |
+| Wildlife kept (%) | 100 |
 | Thin grass | On |
 | Cull repeated props | On |
 | Distant animation decimation | On |
@@ -135,7 +134,9 @@ The mod checks frame time every frame and changes the upscaler level to stay nea
 | Lowest level | Ultra Performance | Max Performance |
 | Highest level | Balanced | Max Quality |
 | Drops resolution at | 34 ms | 40 ms |
-| Raises resolution below | 33 ms | 36 ms |
+| Raises resolution below | 33.8 ms | 36 ms |
+
+Leaving Ultra Performance in a quest allows up to 38 ms projected frame time instead of 33.8 ms. Returning to Ultra Performance still needs frame time over 40 ms.
 
 </details>
 
@@ -177,7 +178,7 @@ When an area loads, the mod goes through the scene and thins out things that are
 <details>
 <summary>Characters and effects</summary>
 
-- Small monsters and wildlife are reduced to a percentage, per area.
+- Wildlife is reduced to a percentage, per area.
 - Quest targets are never removed. Every enemy is tracked by distance: past 60 m it updates every third frame, past 100 m every eighth frame. Quest targets are exempt.
 - The boss is tracked by distance, so it stays over background creatures.
 - Particle effects are thinned by multiplying the spawn volume ratio by 0.465.

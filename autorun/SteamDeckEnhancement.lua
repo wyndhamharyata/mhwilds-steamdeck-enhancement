@@ -1,9 +1,9 @@
 -- Steam Deck Enhancement for Monster Hunter Wilds: rendering profile measured on Steam Deck.
 
 local settings = json.load_file("SteamDeckEnhancement.json") or {}
-if settings.KeepPercent == nil then settings.KeepPercent = 25 end
-if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 25 end
+if settings.AnimalKeepPercent == nil then settings.AnimalKeepPercent = 100 end
 if settings.ThinGrass == nil then settings.ThinGrass = true end
+if settings.ShadowResolution == nil then settings.ShadowResolution = 422 end
 if settings.CullAmount == nil then settings.CullAmount = 14 end
 if settings.CullEnabled == nil then settings.CullEnabled = true end
 if settings.DistantAnimationDecimation == nil then settings.DistantAnimationDecimation = true end
@@ -43,7 +43,6 @@ local FOG_DENSITY_RATIO = 0.65
 local CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING = 32
 local SKY_CLOUD_QUALITY_OPTION = 243
 local SKY_CLOUD_QUALITY_SIMPLIFIED = 5
-local SHADOW_MAP_RESOLUTION_PIXELS = 218
 local EFFECT_SPAWN_RATIO = 0.465
 local RESTORE_DELAY_SECONDS = 0.15
 local TURN_THRESHOLD_RADIANS = 0.003
@@ -61,12 +60,21 @@ local function readTimestampSeconds()
 end
 
 local function findMakoConfigPath()
-  local file = io.open("mako-render-conf.toml", "r")
-  if not file then return nil end
+  local candidates = { "mako-render-conf.toml" }
+  local getEnvironment = os and os.getenv
+  local home = getEnvironment and getEnvironment("HOME") or nil
+  if home then candidates[#candidates + 1] = home .. "/.config/mako-render/conf.toml" end
 
-  file:close()
+  for _, path in ipairs(candidates) do
+    local file = io.open(path, "r")
+    if file then
+      file:close()
 
-  return "mako-render-conf.toml"
+      return path
+    end
+  end
+
+  return nil
 end
 
 local function readTextFile(path)
@@ -298,9 +306,9 @@ local UPSCALING_CLIMB_CHECK_COUNT = 3
 local UPSCALING_OUTSIDE_CLIMB_CHECK_COUNT = 2
 local UPSCALING_TURN_VETO_RADIANS = 0.03
 local UPSCALING_CALM_SECONDS = 0.4
-local UPSCALING_CLIMB_BAR_MILLISECONDS = 33.0
+local UPSCALING_CLIMB_BAR_MILLISECONDS = 33.8
 local UPSCALING_ULTRA_DROP_MILLISECONDS = 40.0
-local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 33.0
+local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 38.0
 local UPSCALING_MEASUREMENT_SECONDS = 2.5
 local UPSCALING_REVERT_PAUSE_SECONDS = 10
 local UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS = 2.0
@@ -464,7 +472,7 @@ local function restoreUpscalingLevel()
   if not isRestored then return end
 
   upscaling.levelIndex = ceilingIndex
-  upscaling.commandedLevelLevel = nil
+  upscaling.commandedLevel = nil
   resetUpscalingWindow()
 end
 
@@ -553,7 +561,7 @@ local function synchronizeUpscalingContext(isInQuest, liveValue, liveIndex)
   local hasManualLevelChange = not upscaling.commandedLevel and liveIndex ~= upscaling.levelIndex
   if hasUnexpectedLevel or hasManualLevelChange then
     upscaling.levelIndex = liveIndex
-    upscaling.commandedLevelLevel = nil
+    upscaling.commandedLevel = nil
     resetUpscalingWindow()
 
     return nil
@@ -830,7 +838,7 @@ local function applyRendererProfile()
 
   local lightRenderer = sdk.get_native_singleton("via.render.LightRenderer")
   local lightRendererType = sdk.find_type_definition("via.render.LightRenderer")
-  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", SHADOW_MAP_RESOLUTION_PIXELS)
+  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", settings.ShadowResolution)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowFilter", 0)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ContactShadowThickness", 0.0)
 
@@ -926,8 +934,8 @@ local function scanFog(scene)
   if not hasFog then return end
 
   state.fog = fogs:get_element(0)
-  state.fogStartDistanceMetersDistanceMeters = state.fog:call("get_StartDistance")
-  state.fogDensityRatioRatio = state.fog:call("get_Density")
+  state.fogStartDistanceMeters = state.fog:call("get_StartDistance")
+  state.fogDensityRatio = state.fog:call("get_Density")
   state.fog:call("set_StartDistance", FOG_START_DISTANCE_METERS)
   state.fog:call("set_Density", FOG_DENSITY_RATIO)
 end
@@ -995,15 +1003,9 @@ local function scanFoliage(scene)
     end
 
     state.foliage[#state.foliage + 1] = entry
-    local isAreaGrass = name:match("^st101_a08_.*Grass") or name:match("^st101_a08_Inaho")
     local isGrass = name:find("Grass") ~= nil or name:find("Inaho") ~= nil
-    local isThinGrass = settings.ThinGrass and isGrass
-    local shouldCollectGrass = isAreaGrass or isThinGrass
-    if shouldCollectGrass then
-      state.grass[#state.grass + 1] = entry
-      -- The density only thins foliage that allows it. Thinned grass still casts its full shadow, so that goes too.
-    end
-    if isThinGrass then
+    if settings.ThinGrass and isGrass then
+      -- Grass is thinned by density only. Hiding whole patches by distance removed all Windward grass.
       component:call("set_AllowDensityCulling", true)
       component:call("set_DrawShadowCast", false)
     end
@@ -1118,7 +1120,7 @@ local function finishScan()
   state.isScanNeeded = false
   state.isGrassDirty = true
   state.grassUpdateIndex = 1
-  state.lastCameraPositionPosition = nil
+  state.lastCameraPosition = nil
   state.nextFogSeconds = readTimestampSeconds() + 5
   writeCulledNames()
 end
@@ -1219,7 +1221,7 @@ local function updateCloudSteps(isTurning)
   if not state.cloud or isTurning == state.isCloudTurning then return end
 
   local cloudRaymarchStepCount = isTurning and CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING or state.cloudRaymarchStepCount
-  state.cloud:call("set_CloudRaymarchNum", cloudSteps)
+  state.cloud:call("set_CloudRaymarchNum", cloudRaymarchStepCount)
   state.isCloudTurning = isTurning
 end
 
@@ -1238,7 +1240,7 @@ local function markCameraMoved(position)
 
   state.isGrassDirty = true
   state.grassUpdateIndex = 1
-  state.lastCameraPositionPosition = { x = position.x, y = position.y, z = position.z }
+  state.lastCameraPosition = { x = position.x, y = position.y, z = position.z }
 end
 
 local function refreshFog(timestampSeconds)
@@ -1355,25 +1357,53 @@ re.on_frame(function()
   end
 end)
 
--- Small monsters, wildlife and distant enemies share one enemy-update hook.
+-- Wildlife and distant enemies share one enemy-update hook.
 local enemyManager, player
 local playerX, playerY, playerZ
 local enemyFrameCount, lastStageType = 0, nil
 local decidedEnemies, enemyInfo = {}, {}
-local smallMonsterAccumulator, wildlifeAccumulator = 0, 0
+local wildlifeAccumulator = 0
+local lastLargeQuestTargetFrame = nil
+local isQuestActive = false
+local NEARBY_SMALL_MONSTER_HIDE_DISTANCE_METERS = 100
+-- Small monsters that can damage large monsters or have a large monster counterpart.
+state.protectedNearbySmallMonsterCount = 3
+state.largeMonsterCapableSmallMonsterIds = {
+  [35] = true, -- Vespoid
+  [36] = true, -- Conga
+  [37] = true, -- Blango
+  [43] = true, -- Bulaqchi
+  [44] = true, -- Talioth
+  [45] = true, -- Baunos
+  [47] = true, -- Piragill
+  [49] = true, -- Kranodath
+  [50] = true, -- Comaqchi
+  [52] = true, -- Rafma
+  [54] = true, -- Nerscylla Hatchling
+}
+local WILDLIFE_LIMIT_BY_STAGE = {}
+local currentStageIndex = nil
+
+local function readCurrentStageIndex()
+  local environmentManager = sdk.get_managed_singleton("app.EnvironmentManager")
+  if not environmentManager then return nil end
+
+  local isReadable, stageIndex = pcall(function() return environmentManager:get_field("_CurrentStage") end)
+
+  return isReadable and stageIndex or nil
+end
+
+local function getWildlifeLimit(identifier)
+  local stageLimits = WILDLIFE_LIMIT_BY_STAGE[currentStageIndex]
+
+  return stageLimits and stageLimits[identifier]
+end
 
 local function advanceAccumulator(accumulator, percent)
   local updatedAccumulator = accumulator + percent
   if updatedAccumulator >= 100 then return updatedAccumulator - 100, true end
 
   return updatedAccumulator, false
-end
-
-local function shouldKeepSmallMonster(percent)
-  local shouldKeep
-  smallMonsterAccumulator, shouldKeep = advanceAccumulator(smallMonsterAccumulator, percent)
-
-  return shouldKeep
 end
 
 local function shouldKeepWildlife(percent)
@@ -1430,36 +1460,39 @@ local function isQuestTarget(enemy)
   return key ~= nil and missionManager:isQuestTarget(key)
 end
 
-local function resetEnemyDecisions(stageType)
+local function resetEnemyDecisions(stageType, stageIndex)
   decidedEnemies, enemyInfo = {}, {}
-  smallMonsterAccumulator, wildlifeAccumulator = 0, 0
+  wildlifeAccumulator = 0
+  lastLargeQuestTargetFrame = nil
   lastStageType = stageType
+  currentStageIndex = stageIndex
 end
 
-local function thinSmallMonster(enemy, context)
-  local isSmallMonster = enemy:get_IsZako()
+local function thinWildlife(enemy, context)
   local isWildlife = enemy:get_IsAnimal()
-  if not isSmallMonster and not isWildlife then return end
+  if not isWildlife then return end
   if isQuestTarget(enemy) then return end
 
   local identifier = enemy:get_EmID()
-  local shouldRemove = false
-  if isSmallMonster and identifier ~= 38 then
-    shouldRemove = not shouldKeepSmallMonster(settings.KeepPercent)
-  end
+  local hasWildlifeLimit = getWildlifeLimit(identifier) ~= nil
   local isExemptWildlife = identifier ~= nil and identifier >= 57 and identifier <= 77
-  local shouldThinWildlife = isWildlife and not isExemptWildlife
-  if shouldThinWildlife then
-    shouldRemove = not shouldKeepWildlife(settings.AnimalKeepPercent)
+  local shouldThinWildlife = not isExemptWildlife and not hasWildlifeLimit
+  if shouldThinWildlife and not shouldKeepWildlife(settings.AnimalKeepPercent) then
+    enemyManager:requestRemove(context, 0, true)
   end
-  if shouldRemove then enemyManager:requestRemove(context, 0, true) end
 end
 
-local function trackEnemy(enemy, character, address)
+local function trackEnemy(enemy, character, context, address)
   local info = enemyInfo[address]
   if info then return info end
 
-  info = { checkedAtFrameCount = -1000, updateIntervalFrames = 1, character = character, enemy = enemy }
+  info = {
+    checkedAtFrameCount = -1000,
+    updateIntervalFrames = 1,
+    character = character,
+    context = context,
+    enemy = enemy,
+  }
   enemyInfo[address] = info
 
   return info
@@ -1472,7 +1505,6 @@ local function updateEnemyDistance(info)
 
   info.checkedAtFrameCount = enemyFrameCount
   info.updateIntervalFrames = 1
-  if not settings.DistantAnimationDecimation then return end
 
   local isChecked, isQuestTargetEnemy = pcall(isQuestTarget, info.enemy)
   local isTrackedQuestTarget = isChecked and isQuestTargetEnemy == true
@@ -1483,12 +1515,13 @@ local function updateEnemyDistance(info)
   end)
   if not isReadable or not position or not playerX then return end
 
-  local distanceSquared = (position.x - playerX)^2 + (position.y - playerY)^2
+  info.distanceSquared = (position.x - playerX)^2 + (position.y - playerY)^2
     + (position.z - playerZ)^2
+  if not settings.DistantAnimationDecimation then return end
 
-  if distanceSquared > FAR_DISTANCE_METERS^2 then
+  if info.distanceSquared > FAR_DISTANCE_METERS^2 then
     info.updateIntervalFrames = FAR_UPDATE_INTERVAL_FRAMES
-  elseif distanceSquared > ANIMATION_MID_DISTANCE_METERS^2 then
+  elseif info.distanceSquared > ANIMATION_MID_DISTANCE_METERS^2 then
     info.updateIntervalFrames = ANIMATION_MID_UPDATE_INTERVAL_FRAMES
   end
 end
@@ -1499,10 +1532,10 @@ local function findEnemyInfo(address, args)
 
   if not decidedEnemies[address] then
     decidedEnemies[address] = true
-    thinSmallMonster(enemy, context)
+    thinWildlife(enemy, context)
   end
 
-  return trackEnemy(enemy, character, address)
+  return trackEnemy(enemy, character, context, address)
 end
 
 local function refreshStageDecisions()
@@ -1510,8 +1543,141 @@ local function refreshStageDecisions()
 
   stageCheckedAtFrameCount = enemyFrameCount
   local stageType = missionManager:getActiveStageType()
-  if stageType ~= lastStageType then resetEnemyDecisions(stageType) end
+  local stageIndex = readCurrentStageIndex()
+  if stageType ~= lastStageType or stageIndex ~= currentStageIndex then
+    resetEnemyDecisions(stageType, stageIndex)
+  end
 end
+
+local function enforceWildlifeLimits()
+  if not enemyManager then return end
+
+  local stageLimits = WILDLIFE_LIMIT_BY_STAGE[currentStageIndex]
+  if not stageLimits then return end
+
+  for identifier, limit in pairs(stageLimits) do
+    local isFound, enemyList = pcall(function() return enemyManager:call("findEnemyList_EmID", identifier) end)
+    if isFound and enemyList then
+      local enemyCount = enemyList:get_size()
+      if enemyCount > limit then
+        local entries = {}
+        for enemyIndex = 0, enemyCount - 1 do
+          pcall(function()
+            local manageInfo = enemyList:get_element(enemyIndex)
+            if manageInfo:call("get_CharacterValid") ~= true then return end
+
+            local holder = manageInfo:call("get_Context")
+            if not holder then return end
+
+            local enemy = holder:call("get_Em")
+            if enemy and isQuestTarget(enemy) then return end
+
+            local uniqueIndex = 0
+            pcall(function()
+              uniqueIndex = manageInfo:call("get_Browser"):call("get_UniqueIndex") or 0
+            end)
+            entries[#entries + 1] = {
+              holder = holder,
+              rank = (math.abs(uniqueIndex) * 0.6180339887) % 1,
+              uniqueIndex = uniqueIndex,
+            }
+          end)
+        end
+        if #entries > limit then
+          table.sort(entries, function(first, second)
+            if first.rank ~= second.rank then return first.rank < second.rank end
+
+            return first.uniqueIndex < second.uniqueIndex
+          end)
+          for entryIndex = limit + 1, #entries do
+            pcall(function()
+              enemyManager:call("requestRemove", entries[entryIndex].holder, 0, true)
+            end)
+          end
+        end
+      end
+    end
+  end
+end
+
+local function readIsQuestActive()
+  if not missionManager then return false end
+  local isActiveOk, isActive = pcall(function() return missionManager:call("get_IsActiveQuest") end)
+  local isPlayingOk, isPlaying = pcall(function() return missionManager:call("get_IsPlayingQuest") end)
+
+  return (isActiveOk and isActive == true) or (isPlayingOk and isPlaying == true)
+end
+
+state.enforceProtectedSmallMonsterCount = function()
+  if not enemyManager or not playerX then return end
+
+  for identifier in pairs(state.largeMonsterCapableSmallMonsterIds) do
+    local isFound, enemyList = pcall(function() return enemyManager:call("findEnemyList_EmID", identifier) end)
+    if isFound and enemyList then
+      local entries = {}
+      for enemyIndex = 0, enemyList:get_size() - 1 do
+        pcall(function()
+          local manageInfo = enemyList:get_element(enemyIndex)
+          if manageInfo:call("get_CharacterValid") ~= true then return end
+
+          local holder = manageInfo:call("get_Context")
+          if not holder then return end
+
+          local enemy = holder:call("get_Em")
+          if not enemy or isQuestTarget(enemy) then return end
+
+          local position = manageInfo:call("get_Pos")
+          if not position then return end
+
+          local distanceSquared = (position.x - playerX)^2 + (position.y - playerY)^2
+            + (position.z - playerZ)^2
+          if distanceSquared > NEARBY_SMALL_MONSTER_HIDE_DISTANCE_METERS^2 then return end
+
+          local uniqueIndex = 0
+          pcall(function()
+            uniqueIndex = manageInfo:call("get_Browser"):call("get_UniqueIndex") or 0
+          end)
+          entries[#entries + 1] = {
+            holder = holder,
+            distanceSquared = distanceSquared,
+            uniqueIndex = uniqueIndex,
+          }
+        end)
+      end
+      local protectedCount = state.protectedNearbySmallMonsterCount
+      if #entries > protectedCount then
+        table.sort(entries, function(first, second)
+          if first.distanceSquared ~= second.distanceSquared then
+            return first.distanceSquared < second.distanceSquared
+          end
+
+          return first.uniqueIndex < second.uniqueIndex
+        end)
+        for entryIndex = protectedCount + 1, #entries do
+          pcall(function()
+            enemyManager:call("requestRemove", entries[entryIndex].holder, 0, true)
+          end)
+        end
+      end
+    end
+  end
+end
+
+local wildlifeLimitFrameCount = 0
+re.on_frame(function()
+  wildlifeLimitFrameCount = wildlifeLimitFrameCount + 1
+  if wildlifeLimitFrameCount % 30 ~= 1 then return end
+
+  if enemyManager and missionManager then
+    isQuestActive = readIsQuestActive()
+    local hasLargeQuestTarget = lastLargeQuestTargetFrame ~= nil
+      and enemyFrameCount - lastLargeQuestTargetFrame <= 120
+    if isQuestActive and hasLargeQuestTarget then
+      pcall(state.enforceProtectedSmallMonsterCount)
+    end
+  end
+  pcall(enforceWildlifeLimits)
+end)
 
 sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), function(args)
   if not playerX or not enemyManager or not missionManager then return end
@@ -1522,8 +1688,37 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
   local address = sdk.to_int64(args[2])
   local known = enemyInfo[address] or findEnemyInfo(address, args)
   if not known then return end
+  local enemy = known.enemy
+
+  local isSmallMonster = enemy:get_IsZako()
+  local isLargeMonster = not isSmallMonster and not enemy:get_IsAnimal()
+  if isLargeMonster then
+    local isChecked, isLargeQuestTarget = pcall(isQuestTarget, enemy)
+    if isChecked and isLargeQuestTarget then
+      lastLargeQuestTargetFrame = enemyFrameCount
+    end
+  end
 
   updateEnemyDistance(known)
+
+  local hasLargeQuestTarget = lastLargeQuestTargetFrame ~= nil
+    and enemyFrameCount - lastLargeQuestTargetFrame <= 120
+  local isNearbySmallMonster = known.distanceSquared ~= nil
+    and known.distanceSquared <= NEARBY_SMALL_MONSTER_HIDE_DISTANCE_METERS^2
+  local isProtectedSmallMonster = isSmallMonster
+    and state.largeMonsterCapableSmallMonsterIds[enemy:get_EmID()] == true
+  if isQuestActive and hasLargeQuestTarget and isSmallMonster and not isProtectedSmallMonster
+    and isNearbySmallMonster then
+    local isChecked, isSmallQuestTarget = pcall(isQuestTarget, enemy)
+    local canRemoveSmallMonster = not (isChecked and isSmallQuestTarget)
+    local hasRecentRemoveRequest = known.removeRequestedAtFrame ~= nil
+      and enemyFrameCount - known.removeRequestedAtFrame < 30
+    if canRemoveSmallMonster and not hasRecentRemoveRequest then
+      known.removeRequestedAtFrame = enemyFrameCount
+      pcall(function() enemyManager:requestRemove(known.context, 0, true) end)
+    end
+  end
+
   if known.updateIntervalFrames == 1 then return end
 
   local updatePhase = (enemyFrameCount + address // 16) % known.updateIntervalFrames
@@ -1575,6 +1770,12 @@ if onSceneLoad then
     monsterDitherCatchUp.isDone = false
     monsterDitherCatchUp.meshes = nil
     monsterDitherCatchUp.nextMeshIndex = 0
+    decidedEnemies, enemyInfo = {}, {}
+    wildlifeAccumulator = 0
+    lastLargeQuestTargetFrame = nil
+    isQuestActive = false
+    lastStageType = nil
+    currentStageIndex = readCurrentStageIndex()
   end)
 end
 
@@ -1664,12 +1865,6 @@ end
 
 local function drawPopulationSettings()
   local hasChanged
-  hasChanged, settings.KeepPercent = imgui.slider_int("Small monsters kept (%)", settings.KeepPercent, 0, 100)
-  if hasChanged then
-    decidedEnemies, smallMonsterAccumulator = {}, 0
-    saveSettings()
-  end
-
   hasChanged, settings.AnimalKeepPercent = imgui.slider_int("Wildlife kept (%)", settings.AnimalKeepPercent, 0, 100)
   if hasChanged then
     decidedEnemies, wildlifeAccumulator = {}, 0
@@ -1696,6 +1891,14 @@ local function drawSceneSettings()
 
   hasChanged, settings.DistantAnimationDecimation = imgui.checkbox("Distant animation decimation", settings.DistantAnimationDecimation)
   if hasChanged then saveSettings() end
+
+  hasChanged, settings.ShadowResolution = imgui.slider_int("Shadow resolution (px)", settings.ShadowResolution, 128, 1024)
+  if hasChanged then
+    local lightRenderer = sdk.get_native_singleton("via.render.LightRenderer")
+    local lightRendererType = sdk.find_type_definition("via.render.LightRenderer")
+    sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", settings.ShadowResolution)
+    saveSettings()
+  end
 end
 
 local function drawResolutionSettings()

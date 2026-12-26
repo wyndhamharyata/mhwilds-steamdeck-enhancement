@@ -90,6 +90,7 @@ $relativePaths = @(
   "reframework\autorun\MakoFrameGeneration.lua",
   "reframework\autorun\DensityCulling.lua",
   "reframework\autorun\OverlayLayout.lua",
+  "reframework\autorun\OilwellBasinLite.lua",
   "reframework\autorun\reframework-d2d.lua",
   "reframework\plugins\reframework-d2d.dll",
   "reframework\data\SteamDeckEnhancement.json",

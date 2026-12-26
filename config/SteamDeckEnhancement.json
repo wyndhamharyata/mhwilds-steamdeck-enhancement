@@ -1,6 +1,5 @@
 {
-  "KeepPercent": 25,
-  "AnimalKeepPercent": 25,
+  "AnimalKeepPercent": 100,
   "DynamicResolution": true,
   "ShowRenderResolution": false,
   "ResolutionLog": true,

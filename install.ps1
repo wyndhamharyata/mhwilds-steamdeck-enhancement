@@ -247,7 +247,8 @@ function Install-ModFiles {
     "SteamDeckEnhancement.lua",
     "DensityCulling.lua",
     "MakoFrameGeneration.lua",
-    "OverlayLayout.lua"
+    "OverlayLayout.lua",
+    "OilwellBasinLite.lua"
   )) {
     $sourcePath = Join-Path $ProjectRoot ("autorun\" + $scriptName)
     Copy-Item -LiteralPath $sourcePath -Destination (Join-Path $autorunDirectory $scriptName) -Force

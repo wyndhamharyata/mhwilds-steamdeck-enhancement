@@ -12,8 +12,8 @@ for path in sorted((project_root / 'config').glob('*.json')):
         json.load(f)
     print(f"json ok: {path.name}")
 config_text = (project_root / 'config/SteamDeckEnhancement.json').read_text()
-assert '"KeepPercent": 25' in config_text
-assert '"AnimalKeepPercent": 25' in config_text
+assert '"KeepPercent"' not in config_text
+assert '"AnimalKeepPercent": 100' in config_text
 assert '"CullAmount": 14' in config_text
 assert '"CullEnabled": true' in config_text
 assert '"ShowRenderResolution": false' in config_text
@@ -25,6 +25,7 @@ assert 'OverlayLayout.lua' in install_script
 uninstall_script = (project_root / 'uninstall.sh').read_text()
 assert 'reframework-d2d.dll' in uninstall_script
 assert 'OverlayLayout.lua' in uninstall_script
+assert 'DensityCulling.lua' in uninstall_script
 for windows_helper in ('windows-common.ps1', 'install.ps1', 'uninstall.ps1'):
     assert (project_root / windows_helper).exists(), windows_helper
 install_ps1 = (project_root / 'install.ps1').read_text()
@@ -40,6 +41,7 @@ assert 'settings.CullAmount' in lua_source
 assert 'settings.CullAmount > 0' in lua_source
 assert (project_root / 'autorun/DensityCulling.lua').exists()
 assert (project_root / 'autorun/OverlayLayout.lua').exists()
+assert (project_root / 'autorun/OilwellBasinLite.lua').exists()
 assert 'settings.CullEnabled' in lua_source
 assert 'Cull repeated props' in lua_source
 assert 'settings.CullExempt' in lua_source
@@ -47,6 +49,17 @@ assert 'Show render resolution' in lua_source
 assert 'd2d.register' in lua_source
 assert 'Wilds Performance' in lua_source
 assert 'UseTempDither' in lua_source
+assert 'Jupiter' in install_script
+assert 'strip-lcd-config.py' in install_script
+assert 'config.ini.lcd.tmp' in install_script
+assert '/sys/devices/virtual/dmi/id/product_name' in install_script
+assert (project_root / 'strip-lcd-config.py').exists()
+assert 'fogStartDistanceMetersDistanceMeters' not in lua_source
+assert 'fogDensityRatioRatio' not in lua_source
+assert 'lastCameraPositionPosition' not in lua_source
+assert 'commandedLevelLevel' not in lua_source
+assert 'set_CloudRaymarchNum", cloudSteps' not in lua_source
+assert 'state.cloudRaymarchStepCount' in lua_source
 fur_pak_path = project_root / 'config/FurAlpha.pak'
 assert fur_pak_path.exists() and fur_pak_path.read_bytes()[:4] == b'KPKA'
 assert 'zz-fur-alpha.pak' in install_script
@@ -84,4 +97,23 @@ if command -v lua >/dev/null 2>&1; then
 else
   echo "lua unavailable; skipped Lua module tests"
 fi
+python3 - "$PROJECT_ROOT" <<'PY'
+import pathlib, shutil, subprocess, sys, tempfile
+root = pathlib.Path(sys.argv[1])
+work = pathlib.Path(tempfile.mkdtemp())
+config_path = work / 'config.ini'
+optiscaler_path = work / 'OptiScaler.ini'
+shutil.copyfile(root / 'config/config.ini', config_path)
+shutil.copyfile(root / 'config/OptiScaler.ini', optiscaler_path)
+subprocess.run(['python3', str(root / 'strip-lcd-config.py'), str(config_path), str(optiscaler_path)], check=True)
+text = config_path.read_text()
+for marker in ('[CPU]', '[Render/Adapter]', '[Render/Display]', 'FullScreenDisplayModeIndex=', 'FullScreenDisplayMode='):
+    assert marker not in text, marker
+for marker in ('[Graphics]', 'Algorithm=DLSS', 'GlobalDensity=0.5', '[RenderConfig]', '[RenderDeviceDirectX12]'):
+    assert marker in text, marker
+assert 'FramerateLimit = 58.400002' in optiscaler_path.read_text()
+subprocess.run(['python3', str(root / 'strip-lcd-config.py'), str(config_path), str(optiscaler_path)], check=True)
+assert config_path.read_text() == text
+print('lcd config strip ok')
+PY
 echo "validation passed"
