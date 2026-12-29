@@ -6,7 +6,7 @@ SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 PROJECT_ROOT="$(cd -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd -P)"
 STATE_DIRECTORY="${HOME}/.local/share/mhwilds-enhancement"
 GAME_DIRECTORY="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
-FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/cyboman"
+FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/helixsr-lite"
 IS_DRY_RUN=0
 
 print_usage() {
@@ -205,7 +205,7 @@ remove_mako() {
 
 remove_state() {
   local directory
-  for directory in cache mako optiscaler cyboman more-graphics; do
+  for directory in cache mako optiscaler helixsr-lite more-graphics; do
     remove_path "$STATE_DIRECTORY/$directory"
   done
 

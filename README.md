@@ -15,7 +15,7 @@ A REFramework Lua mod with installers for Monster Hunter Wilds on the Steam Deck
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.sh | bash
 ```
 
-The script installs REFramework, REFramework D2D, OptiScaler, the cyboman FSR 4.1.2 Lite Lossy upscaler, and MAKO FG, though it uses your existing Decky LSFG-VK when it already installed instead of MAKO.
+The script installs REFramework, REFramework D2D, OptiScaler, the HelixSR FSR 4.1.2 Lite upscaler, and MAKO FG, though it uses your existing Decky LSFG-VK when it already installed instead of MAKO.
 
 4. Return to Game Mode.
 5. Launch the game.

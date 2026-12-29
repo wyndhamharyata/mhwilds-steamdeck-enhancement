@@ -306,9 +306,10 @@ local UPSCALING_CLIMB_CHECK_COUNT = 3
 local UPSCALING_OUTSIDE_CLIMB_CHECK_COUNT = 2
 local UPSCALING_TURN_VETO_RADIANS = 0.03
 local UPSCALING_CALM_SECONDS = 0.4
-local UPSCALING_CLIMB_BAR_MILLISECONDS = 33.8
-local UPSCALING_ULTRA_DROP_MILLISECONDS = 40.0
-local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 38.0
+local UPSCALING_CLIMB_BAR_MILLISECONDS = 33.3
+local UPSCALING_ULTRA_DROP_MILLISECONDS = 44.0
+local UPSCALING_ULTRA_DROP_CHECK_COUNT = 3
+local UPSCALING_ULTRA_CLIMB_MILLISECONDS = 34.5
 local UPSCALING_MEASUREMENT_SECONDS = 2.5
 local UPSCALING_REVERT_PAUSE_SECONDS = 10
 local UPSCALING_DEFAULT_CLIMB_COST_MILLISECONDS = 2.0
@@ -609,7 +610,10 @@ local function dropUpscalingIfNeeded(timestampSeconds, quietMedianMilliseconds, 
 
   local nextLevel = UPSCALING_LEVELS[upscaling.levelIndex - 1]
   local isDroppingToUltraPerformance = isInQuest and nextLevel == UPSCALING_LEVEL_BY_NAME.ultraPerformance
-  if isDroppingToUltraPerformance then dropBarMilliseconds = UPSCALING_ULTRA_DROP_MILLISECONDS end
+  if isDroppingToUltraPerformance then
+    dropBarMilliseconds = UPSCALING_ULTRA_DROP_MILLISECONDS
+    requiredDropCheckCount = UPSCALING_ULTRA_DROP_CHECK_COUNT
+  end
 
   if quietMedianMilliseconds > dropBarMilliseconds then
     upscaling.slowCheckCount = upscaling.slowCheckCount + 1
@@ -946,11 +950,25 @@ for _, method in ipairs(sdk.find_type_definition("app.OptionUtil"):get_methods()
 end
 
 -- The profile save restores the menu's cloud quality at load, so config.ini alone cannot keep it.
-local function applySimplifiedClouds()
-  if OPTION_METHODS.getOptionValue1:call(nil, SKY_CLOUD_QUALITY_OPTION) == SKY_CLOUD_QUALITY_SIMPLIFIED then return end
+local cloudOptionRetryAt = 0.0
 
-  OPTION_METHODS.setOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
-  OPTION_METHODS.applyOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+-- The option system throws before the save loads, and each logged exception costs milliseconds.
+local function applySimplifiedClouds()
+  if readTimestampSeconds() < cloudOptionRetryAt then return end
+
+  local isRead, currentQuality = pcall(function() return OPTION_METHODS.getOptionValue1:call(nil, SKY_CLOUD_QUALITY_OPTION) end)
+  if not isRead then
+    cloudOptionRetryAt = readTimestampSeconds() + 5.0
+    return
+  end
+
+  if currentQuality == SKY_CLOUD_QUALITY_SIMPLIFIED then return end
+
+  local isApplied = pcall(function()
+    OPTION_METHODS.setOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+    OPTION_METHODS.applyOptionValue2:call(nil, SKY_CLOUD_QUALITY_OPTION, SKY_CLOUD_QUALITY_SIMPLIFIED)
+  end)
+  if not isApplied then cloudOptionRetryAt = readTimestampSeconds() + 5.0 end
 end
 
 local function scanClouds(scene)
@@ -1486,12 +1504,17 @@ local function trackEnemy(enemy, character, context, address)
   local info = enemyInfo[address]
   if info then return info end
 
+  local isSmallMonster = enemy:get_IsZako()
+  local isLargeMonster = not isSmallMonster and not enemy:get_IsAnimal()
   info = {
     checkedAtFrameCount = -1000,
     updateIntervalFrames = 1,
     character = character,
     context = context,
     enemy = enemy,
+    identifier = enemy:get_EmID(),
+    isSmallMonster = isSmallMonster,
+    isLargeMonster = isLargeMonster,
   }
   enemyInfo[address] = info
 
@@ -1690,8 +1713,8 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
   if not known then return end
   local enemy = known.enemy
 
-  local isSmallMonster = enemy:get_IsZako()
-  local isLargeMonster = not isSmallMonster and not enemy:get_IsAnimal()
+  local isSmallMonster = known.isSmallMonster
+  local isLargeMonster = known.isLargeMonster
   if isLargeMonster then
     local isChecked, isLargeQuestTarget = pcall(isQuestTarget, enemy)
     if isChecked and isLargeQuestTarget then
@@ -1706,7 +1729,7 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
   local isNearbySmallMonster = known.distanceSquared ~= nil
     and known.distanceSquared <= NEARBY_SMALL_MONSTER_HIDE_DISTANCE_METERS^2
   local isProtectedSmallMonster = isSmallMonster
-    and state.largeMonsterCapableSmallMonsterIds[enemy:get_EmID()] == true
+    and state.largeMonsterCapableSmallMonsterIds[known.identifier] == true
   if isQuestActive and hasLargeQuestTarget and isSmallMonster and not isProtectedSmallMonster
     and isNearbySmallMonster then
     local isChecked, isSmallQuestTarget = pcall(isQuestTarget, enemy)
@@ -1741,8 +1764,14 @@ local function thinEffects(effectContainer)
   local isFound, items = pcall(function() return players:get_field("_items") end)
   if not isFound or not items then return end
 
-  for itemIndex = 0, #items - 1 do
-    pcall(thinEffectPlayer, items[itemIndex])
+  local hasSize, itemCount = pcall(function() return items:get_size() end)
+  if not hasSize or not itemCount then return end
+
+  for itemIndex = 0, itemCount - 1 do
+    local hasItem, item = pcall(function() return items:get_element(itemIndex) end)
+    if hasItem and item then
+      pcall(thinEffectPlayer, item)
+    end
   end
 end
 
