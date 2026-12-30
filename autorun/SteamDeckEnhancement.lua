@@ -853,7 +853,7 @@ local function applyPostFx()
   postFx.tone:call("setTemporalAA", 1)
   postFx.tone:call("setTemporalAAAlgorithm", 1)
   postFx.tone:call("set_TemporalJitterScale", 1.0)
-  postFx.tone:call("set_Sharpness", 0)
+  postFx.tone:call("set_Sharpness", 0.431)
   postFx.post:call("get_FilmGrain"):call("set_BlendRate", 0)
   if postFx.bloom then postFx.bloom:call("set_Enabled", false) end
 end
@@ -947,12 +947,8 @@ local function applyRendererProfile()
   local giManagerType = sdk.find_type_definition("via.render.GIPointCloudManager")
   local giMinimumLod = isOilwellBasin and 4 or 0
   local giLodBaseDistance = isOilwellBasin and 16.0 or 8.0
-  local giStreamingDistance = isOilwellBasin and 192.0 or 512.0
-  local giProbeTraceRayCount = isOilwellBasin and 8 or 16
   sdk.call_native_func(giManager, giManagerType, "set_MinLod", giMinimumLod)
   sdk.call_native_func(giManager, giManagerType, "set_LodBaseDistance", giLodBaseDistance)
-  sdk.call_native_func(giManager, giManagerType, "set_StreamingDistance", giStreamingDistance)
-  sdk.call_native_func(giManager, giManagerType, "set_ProbeTraceRayCount", giProbeTraceRayCount)
 
   local scene = readCurrentScene()
   if not scene then return end

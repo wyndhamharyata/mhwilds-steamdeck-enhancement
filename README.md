@@ -155,10 +155,10 @@ These are applied once when an area loads. They are engine-wide settings, not pe
 | Texture streaming protection | Switch 2 rows: finer mips and LODs near the camera (mip 1 / LOD 1 to 10 m) |
 | Global illumination | Point cloud minimum LOD 0, base distance 8 m, probes use lower voxel and radiance resolution |
 | Ground streaming | At most 2 clipmap bakes and 12 page uploads per frame, so the work is spread across frames |
-| Post-processing | Sharpness 0, TAA manual with jitter, vignette off, film grain off, bloom off |
+| Post-processing | Sharpness 0.431, TAA manual with jitter, vignette off, film grain off, bloom off |
 | Fog | Start 30 m, density 0.65 |
 | Sky | Simplified clouds, fewer cloud steps while the camera turns |
-| Oilwell Basin (ST103 only) | Shadow resolution capped at 128 px, grass density 0.12, sampler bias 1.25, GI minimum LOD 4 with streaming distance 192 m and probe ray count 8, clouds at 16 steps, stronger foliage pass removal, effects at 0.35 spawn ratio, and prop culling scan disabled to keep structures intact |
+| Oilwell Basin (ST103 only) | Shadow resolution capped at 128 px, grass density 0.12, sampler bias 1.25, GI minimum LOD 4 with 16 m base distance, clouds at 16 steps, stronger foliage pass removal, effects at 0.35 spawn ratio, and prop culling scan disabled to keep structures intact |
 
 </details>
 
