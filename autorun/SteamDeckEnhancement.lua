@@ -50,6 +50,16 @@ local FAR_DISTANCE_METERS = 100
 local FAR_UPDATE_INTERVAL_FRAMES = 8
 local ANIMATION_MID_DISTANCE_METERS = 60
 local ANIMATION_MID_UPDATE_INTERVAL_FRAMES = 3
+local oilwell = {
+  stageName = "ST103",
+  stageCheckSeconds = 0.5,
+  effectSpawnRatio = 0.35,
+  cloudRaymarchStepCount = 16,
+  stageValue = nil,
+  isStageResolved = false,
+  cachedIsActive = false,
+  nextStageCheckSeconds = -1,
+}
 
 local sceneManager = sdk.get_native_singleton("via.SceneManager")
 local sceneManagerType = sdk.find_type_definition("via.SceneManager")
@@ -57,6 +67,55 @@ local stopwatch = sdk.find_type_definition("System.Diagnostics.Stopwatch"):get_m
 
 local function readTimestampSeconds()
   return stopwatch:call(nil) / 10000000
+end
+
+oilwell.resolveStageValue = function()
+  if oilwell.isStageResolved then return oilwell.stageValue end
+
+  local isTypeFound, stageType = pcall(sdk.find_type_definition, "app.FieldDef.STAGE")
+  if not isTypeFound or not stageType then return nil end
+
+  local isFieldsFound, stageFields = pcall(function() return stageType:get_fields() end)
+  if not isFieldsFound or not stageFields then return nil end
+
+  for _, field in ipairs(stageFields) do
+    local isTargetField = field:is_static() and field:get_name() == oilwell.stageName
+    if isTargetField then
+      local isReadable, value = pcall(function() return field:get_data(nil) end)
+      if isReadable then oilwell.stageValue = value end
+
+      break
+    end
+  end
+
+  if oilwell.stageValue ~= nil then oilwell.isStageResolved = true end
+
+  return oilwell.stageValue
+end
+
+oilwell.isActive = function(timestampSeconds)
+  if not timestampSeconds then return oilwell.cachedIsActive end
+
+  if timestampSeconds < oilwell.nextStageCheckSeconds then return oilwell.cachedIsActive end
+  oilwell.nextStageCheckSeconds = timestampSeconds + oilwell.stageCheckSeconds
+  local stageValue = oilwell.resolveStageValue()
+  if stageValue == nil then
+    oilwell.cachedIsActive = false
+
+    return false
+  end
+
+  local environmentManager = sdk.get_managed_singleton("app.EnvironmentManager")
+  if not environmentManager then
+    oilwell.cachedIsActive = false
+
+    return false
+  end
+
+  local isReadable, currentStage = pcall(function() return environmentManager:get_field("_CurrentStage") end)
+  oilwell.cachedIsActive = isReadable and currentStage == stageValue
+
+  return oilwell.cachedIsActive
 end
 
 local function findMakoConfigPath()
@@ -268,7 +327,9 @@ local state = {
   grassUpdateIndex = 1,
   isGrassDirty = false,
   culledMeshes = {},
+  effectQualityState = setmetatable({}, { __mode = "k" }),
 }
+
 
 -- Upscaling quality values are the game's own, ordered from lightest to heaviest render scale.
 local UPSCALING_LEVELS = { 4, 1, 2, 3, 5, 6 }
@@ -792,7 +853,7 @@ local function applyPostFx()
   postFx.tone:call("setTemporalAA", 1)
   postFx.tone:call("setTemporalAAAlgorithm", 1)
   postFx.tone:call("set_TemporalJitterScale", 1.0)
-  postFx.tone:call("set_Sharpness", 0.431)
+  postFx.tone:call("set_Sharpness", 0)
   postFx.post:call("get_FilmGrain"):call("set_BlendRate", 0)
   if postFx.bloom then postFx.bloom:call("set_Enabled", false) end
 end
@@ -804,18 +865,18 @@ local STREAMING_PROTECTION_BY_RANGE_METERS = {
   [30] = { mipLevel = 2, lodLevel = 2 },
 }
 
-local function applyStreamingProtectionEntry(entry)
+local function applyStreamingProtectionEntry(entry, protectionByRange)
   local isRangeReadable, rangeMeters = pcall(function() return entry:get_field("_Range") end)
   if not isRangeReadable or not rangeMeters then return end
 
-  local protection = STREAMING_PROTECTION_BY_RANGE_METERS[math.floor(rangeMeters + 0.5)]
+  local protection = protectionByRange[math.floor(rangeMeters + 0.5)]
   if not protection then return end
 
   entry:set_field("_MipLevel", protection.mipLevel)
   entry:set_field("_LodLevel", protection.lodLevel)
 end
 
-local function applyStreamingProtection(protectData)
+local function applyStreamingProtection(protectData, protectionByRange)
   if not protectData then return end
 
   local isReadable, entryCount = pcall(function() return protectData:get_size() end)
@@ -823,11 +884,26 @@ local function applyStreamingProtection(protectData)
 
   for index = 0, entryCount - 1 do
     local isEntryReadable, entry = pcall(function() return protectData:get_element(index) end)
-    if isEntryReadable and entry then applyStreamingProtectionEntry(entry) end
+    if isEntryReadable and entry then applyStreamingProtectionEntry(entry, protectionByRange) end
   end
 end
 
+state.findSceneComponents = function(scene, typeName)
+  if not scene then return nil, 0 end
+
+  local isFound, components = pcall(function()
+    return scene:call("findComponents(System.Type)", sdk.typeof(typeName))
+  end)
+  if not isFound or not components then return nil, 0 end
+
+  local isCountReadable, componentCount = pcall(function() return components:get_size() end)
+  if not isCountReadable or type(componentCount) ~= "number" then return nil, 0 end
+
+  return components, componentCount
+end
+
 local function applyRendererProfile()
+  local isOilwellBasin = oilwell.isActive()
   local meshRenderer = sdk.get_native_singleton("via.render.MeshRenderer")
   local meshRendererType = sdk.find_type_definition("via.render.MeshRenderer")
   local speedTree = sdk.get_native_singleton("via.speedtree.SpeedTreeMasterInstance")
@@ -842,49 +918,60 @@ local function applyRendererProfile()
 
   local lightRenderer = sdk.get_native_singleton("via.render.LightRenderer")
   local lightRendererType = sdk.find_type_definition("via.render.LightRenderer")
-  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", settings.ShadowResolution)
+  local shadowResolution = settings.ShadowResolution
+  if isOilwellBasin then shadowResolution = math.min(shadowResolution, 128) end
+  sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowResolution", shadowResolution)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ShadowFilter", 0)
   sdk.call_native_func(lightRenderer, lightRendererType, "set_ContactShadowThickness", 0.0)
 
   local foliageManager = sdk.get_native_singleton("via.landscape.FoliageManager")
   local foliageManagerType = sdk.find_type_definition("via.landscape.FoliageManager")
   local grassDensity = settings.ThinGrass and THIN_GRASS_DENSITY or STOCK_GRASS_DENSITY
+  if isOilwellBasin then grassDensity = math.min(grassDensity, 0.12) end
   sdk.call_native_func(foliageManager, foliageManagerType, "set_GlobalDensity", grassDensity)
 
   local sampler = sdk.get_native_singleton("via.render.Sampler")
   local samplerType = sdk.find_type_definition("via.render.Sampler")
-  sdk.call_native_func(sampler, samplerType, "set_Bias", 1.016)
+  local samplerBias = isOilwellBasin and 1.25 or 1.016
+  sdk.call_native_func(sampler, samplerType, "set_Bias", samplerBias)
 
   local streamingManager = sdk.get_managed_singleton("app.AppStreamingControllerManager")
   local platformData = streamingManager and streamingManager:get_field("_PlatformData")
   if platformData then
-    applyStreamingProtection(platformData:get_field("_ProtectData"))
-    applyStreamingProtection(platformData:get_field("_ProtectDataEventPlaying"))
+    local protectionByRange = STREAMING_PROTECTION_BY_RANGE_METERS
+    applyStreamingProtection(platformData:get_field("_ProtectData"), protectionByRange)
+    applyStreamingProtection(platformData:get_field("_ProtectDataEventPlaying"), protectionByRange)
   end
 
   local giManager = sdk.get_native_singleton("via.render.GIPointCloudManager")
   local giManagerType = sdk.find_type_definition("via.render.GIPointCloudManager")
-  sdk.call_native_func(giManager, giManagerType, "set_MinLod", 0)
-  sdk.call_native_func(giManager, giManagerType, "set_LodBaseDistance", 8.0)
+  local giMinimumLod = isOilwellBasin and 4 or 0
+  local giLodBaseDistance = isOilwellBasin and 16.0 or 8.0
+  local giStreamingDistance = isOilwellBasin and 192.0 or 512.0
+  local giProbeTraceRayCount = isOilwellBasin and 8 or 16
+  sdk.call_native_func(giManager, giManagerType, "set_MinLod", giMinimumLod)
+  sdk.call_native_func(giManager, giManagerType, "set_LodBaseDistance", giLodBaseDistance)
+  sdk.call_native_func(giManager, giManagerType, "set_StreamingDistance", giStreamingDistance)
+  sdk.call_native_func(giManager, giManagerType, "set_ProbeTraceRayCount", giProbeTraceRayCount)
 
   local scene = readCurrentScene()
   if not scene then return end
 
-  local grounds = scene:call("findComponents(System.Type)", sdk.typeof("via.landscape.Ground"))
-  for groundIndex = 0, grounds:get_size() - 1 do
+  local grounds, groundCount = state.findSceneComponents(scene, "via.landscape.Ground")
+  for groundIndex = 0, groundCount - 1 do
     local ground = grounds:get_element(groundIndex)
     -- Spread clipmap bakes and virtual texture uploads so they cannot land in one frame.
     pcall(function() ground:call("set_MaxBakeClipmapTileCountPerFrame", 2) end)
     pcall(function() ground:call("set_UploadePhysicalPageCapacityPerFrame", 12) end)
   end
 
-  local probes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.DynamicProbeGI"))
-  for probeIndex = 0, probes:get_size() - 1 do
+  local probes, probeCount = state.findSceneComponents(scene, "via.render.DynamicProbeGI")
+  for probeIndex = 0, probeCount - 1 do
     local probe = probes:get_element(probeIndex)
     probe:call("set_VoxelResolution", 0)
     probe:call("set_GIPRadianceVolumeStartLodNo", 5)
     probe:call("set_GIPRadianceVolumeStartDistanceEnable", true)
-    probe:call("set_GIPRadianceVolumeStartDistance", 0.0)
+    probe:call("set_GIPRadianceVolumeStartDistance", isOilwellBasin and 12.0 or 0.0)
     probe:call("set_TransparentProbeRayNum", 0)
     probe:call("set_VolumeNum", 7)
     pcall(function() probe:call("set_SceneRadianceCacheUpdateSecond", 2.0) end)
@@ -933,9 +1020,8 @@ local function isPlayer(gameObject)
 end
 
 local function scanFog(scene)
-  local fogs = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Fog"))
-  local hasFog = fogs and fogs:get_size() > 0
-  if not hasFog then return end
+  local fogs, fogCount = state.findSceneComponents(scene, "via.render.Fog")
+  if fogCount == 0 then return end
 
   state.fog = fogs:get_element(0)
   state.fogStartDistanceMeters = state.fog:call("get_StartDistance")
@@ -972,9 +1058,8 @@ local function applySimplifiedClouds()
 end
 
 local function scanClouds(scene)
-  local clouds = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Cloudscape2"))
-  local hasClouds = clouds and clouds:get_size() > 0
-  if not hasClouds then return end
+  local clouds, cloudCount = state.findSceneComponents(scene, "via.render.Cloudscape2")
+  if cloudCount == 0 then return end
 
   applySimplifiedClouds()
   state.cloud = clouds:get_element(0)
@@ -999,10 +1084,11 @@ local function readFoliagePosition(entry)
 end
 
 local function scanFoliage(scene)
-  local foliage = scene:call("findComponents(System.Type)", sdk.typeof("via.landscape.Foliage"))
-  if not foliage then return end
+  local foliage, foliageCount = state.findSceneComponents(scene, "via.landscape.Foliage")
+  if foliageCount == 0 then return end
 
-  for foliageIndex = 0, foliage:get_size() - 1 do
+  local isOilwellBasin = oilwell.isActive()
+  for foliageIndex = 0, foliageCount - 1 do
     local component = foliage:get_element(foliageIndex)
     local gameObject = component:call("get_GameObject")
     local name = gameObject:call("get_Name")
@@ -1017,6 +1103,9 @@ local function scanFoliage(scene)
     for _, flag in ipairs(FOLIAGE_FLAGS) do
       entry.original[flag] = component:call("get_" .. flag)
       local isPassEnabled = ENABLED_FOLIAGE_PASSES[flag] == true and entry.original[flag] == true
+      if isOilwellBasin and (flag == "DrawShadowCast" or flag == "DrawSignedDistanceField") then
+        isPassEnabled = false
+      end
       component:call("set_" .. flag, isPassEnabled == true)
     end
 
@@ -1102,13 +1191,14 @@ end
 
 local function scanMeshes(scene)
   local shouldScan = settings.CullAmount > 0 and settings.CullEnabled == true and DensityCulling ~= nil
+  if oilwell.isActive() then shouldScan = false end
   if not shouldScan then return end
 
-  local meshes = scene:call("findComponents(System.Type)", sdk.typeof("via.render.Mesh"))
-  if not meshes then return end
+  local meshes, meshCount = state.findSceneComponents(scene, "via.render.Mesh")
+  if meshCount == 0 then return end
 
   local entries = {}
-  for meshIndex = 0, meshes:get_size() - 1 do
+  for meshIndex = 0, meshCount - 1 do
     local component = meshes:get_element(meshIndex)
     local gameObject = component:call("get_GameObject")
     local name = gameObject and gameObject:call("get_Name") or ""
@@ -1144,6 +1234,7 @@ local function finishScan()
 end
 
 local function scanScene()
+  pcall(state.restoreScene)
   state.cloud, state.cloudRaymarchStepCount, state.fog = nil, nil, nil
   state.foliage, state.grass, state.culledMeshes = {}, {}, {}
   culledNames = {}
@@ -1195,7 +1286,7 @@ local function updateGrass(cameraPosition)
   state.grassUpdateIndex = lastGrassIndex + 1
 end
 
-local function restoreScene()
+state.restoreScene = function()
   if state.cloud then
     state.cloud:call("set_CloudRaymarchNum", state.cloudRaymarchStepCount)
   end
@@ -1218,7 +1309,7 @@ local function restoreScene()
 end
 
 local function refreshRendererProfile(timestampSeconds)
-  if timestampSeconds - state.lastRendererSeconds < 10 then return end
+  if timestampSeconds - state.lastRendererSeconds < 30 then return end
 
   applyRendererProfile()
   state.lastRendererSeconds = timestampSeconds
@@ -1235,12 +1326,16 @@ local function readCameraTurnRadians(rotation)
   return 2 * math.acos(math.min(1, rotationDot))
 end
 
-local function updateCloudSteps(isTurning)
-  if not state.cloud or isTurning == state.isCloudTurning then return end
+local function updateCloudSteps(isTurning, timestampSeconds)
+  local shouldUseLowSteps = isTurning or oilwell.isActive(timestampSeconds)
+  if not state.cloud or shouldUseLowSteps == state.isCloudTurning then return end
 
-  local cloudRaymarchStepCount = isTurning and CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING or state.cloudRaymarchStepCount
+  local isOilwellBasin = oilwell.isActive(timestampSeconds)
+  local lowStepCount = CLOUD_RAYMARCH_STEP_COUNT_WHILE_TURNING
+  if isOilwellBasin then lowStepCount = oilwell.cloudRaymarchStepCount end
+  local cloudRaymarchStepCount = shouldUseLowSteps and lowStepCount or state.cloudRaymarchStepCount
   state.cloud:call("set_CloudRaymarchNum", cloudRaymarchStepCount)
-  state.isCloudTurning = isTurning
+  state.isCloudTurning = shouldUseLowSteps
 end
 
 local function areAllChunksUpdated()
@@ -1273,11 +1368,15 @@ end
 
 re.on_application_entry("WaitForVblank", function()
   local timestampSeconds = readTimestampSeconds()
-
+  local isOilwellBasin = oilwell.isActive(timestampSeconds)
+  if isOilwellBasin ~= state.isOilwellBasin then
+    state.isOilwellBasin = isOilwellBasin
+    state.lastRendererSeconds = 0
+    state.isScanNeeded = true
+  end
   if state.isScanNeeded then scanScene() end
   if not postFx.isReady then initPostFx() end
   refreshRendererProfile(timestampSeconds)
-  if postFx.isReady then postFx.tone:call("set_Vignetting", 2) end
 
   local camera = sdk.get_primary_camera()
   if not camera then return end
@@ -1291,7 +1390,7 @@ re.on_application_entry("WaitForVblank", function()
   if hasTurned then state.lastMoveSeconds = timestampSeconds end
 
   local isTurning = timestampSeconds - state.lastMoveSeconds < RESTORE_DELAY_SECONDS
-  updateCloudSteps(isTurning)
+  updateCloudSteps(isTurning, timestampSeconds)
   markCameraMoved(position)
   updateGrass(position)
 
@@ -1331,15 +1430,15 @@ local function collectTimeOfDayLight(component, name)
 end
 
 local function scanLights()
-  restoreLights()
+  timeOfDayLights = {}
 
   local scene = readCurrentScene()
   if not scene then return end
 
   local lightTypeNames = { "via.render.SpotLight", "via.render.PointLight" }
   for _, typeName in ipairs(lightTypeNames) do
-    local lights = scene:call("findComponents(System.Type)", sdk.typeof(typeName))
-    for lightIndex = 0, lights:get_size() - 1 do
+    local lights, lightCount = state.findSceneComponents(scene, typeName)
+    for lightIndex = 0, lightCount - 1 do
       local component = lights:get_element(lightIndex)
       local gameObject = component:call("get_GameObject")
       local name = gameObject and gameObject:call("get_Name") or ""
@@ -1352,15 +1451,29 @@ local function trimLights()
   for _, light in ipairs(timeOfDayLights) do
     local component = light.component
     local isReadable, intensity = pcall(component.call, component, "get_Intensity")
-    local shouldDisable = isReadable and intensity == 0 and not lightsDisabled[component] and component:call("get_Enabled")
+    local isEnabledReadable, isEnabled = false, false
+    if isReadable and intensity == 0 and not lightsDisabled[component] then
+      isEnabledReadable, isEnabled = pcall(component.call, component, "get_Enabled")
+    end
+    local shouldDisable = isEnabledReadable and isEnabled == true
     if shouldDisable then
-      component:call("set_Enabled", false)
+      pcall(component.call, component, "set_Enabled", false)
       lightsDisabled[component] = true
     end
 
-    local shouldDropShadow = light.isFill == true and not shadowsDisabled[component] and component:call("get_ShadowEnable")
+    local shouldEnable = isReadable and intensity ~= 0 and lightsDisabled[component] == true
+    if shouldEnable then
+      pcall(component.call, component, "set_Enabled", true)
+      lightsDisabled[component] = nil
+    end
+
+    local shouldDropShadow = false
+    if light.isFill == true and not shadowsDisabled[component] then
+      local isShadowReadable, hasShadow = pcall(component.call, component, "get_ShadowEnable")
+      shouldDropShadow = isShadowReadable and hasShadow == true
+    end
     if shouldDropShadow then
-      component:call("set_ShadowEnable", false)
+      pcall(component.call, component, "set_ShadowEnable", false)
       shadowsDisabled[component] = true
     end
   end
@@ -1370,8 +1483,9 @@ re.on_frame(function()
   lightFrame = lightFrame + 1
   if lightFrame % 600 == 1 then
     pcall(scanLights)
-  elseif lightFrame % 600 == 60 then
-    trimLights()
+    pcall(trimLights)
+  elseif lightFrame % 300 == 0 then
+    pcall(trimLights)
   end
 end)
 
@@ -1433,7 +1547,7 @@ end
 
 local function scanPlayer()
   enemyFrameCount = enemyFrameCount + 1
-  if enemyFrameCount % 300 ~= 1 then return end
+  if enemyFrameCount % 1800 ~= 1 then return end
 
   enemyInfo, player = {}, nil
   local isFound, gameObject = pcall(function()
@@ -1487,6 +1601,8 @@ local function resetEnemyDecisions(stageType, stageIndex)
 end
 
 local function thinWildlife(enemy, context)
+  if settings.AnimalKeepPercent >= 100 then return end
+
   local isWildlife = enemy:get_IsAnimal()
   if not isWildlife then return end
   if isQuestTarget(enemy) then return end
@@ -1531,6 +1647,7 @@ local function updateEnemyDistance(info)
 
   local isChecked, isQuestTargetEnemy = pcall(isQuestTarget, info.enemy)
   local isTrackedQuestTarget = isChecked and isQuestTargetEnemy == true
+  info.isQuestTarget = isTrackedQuestTarget
   if isTrackedQuestTarget then return end
 
   local isReadable, position = pcall(function()
@@ -1562,7 +1679,7 @@ local function findEnemyInfo(address, args)
 end
 
 local function refreshStageDecisions()
-  if stageCheckedAtFrameCount == enemyFrameCount then return end
+  if enemyFrameCount - stageCheckedAtFrameCount < 30 then return end
 
   stageCheckedAtFrameCount = enemyFrameCount
   local stageType = missionManager:getActiveStageType()
@@ -1715,14 +1832,10 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
 
   local isSmallMonster = known.isSmallMonster
   local isLargeMonster = known.isLargeMonster
-  if isLargeMonster then
-    local isChecked, isLargeQuestTarget = pcall(isQuestTarget, enemy)
-    if isChecked and isLargeQuestTarget then
-      lastLargeQuestTargetFrame = enemyFrameCount
-    end
-  end
-
   updateEnemyDistance(known)
+  if isLargeMonster and known.isQuestTarget == true then
+    lastLargeQuestTargetFrame = enemyFrameCount
+  end
 
   local hasLargeQuestTarget = lastLargeQuestTargetFrame ~= nil
     and enemyFrameCount - lastLargeQuestTargetFrame <= 120
@@ -1748,16 +1861,30 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
   if updatePhase ~= 0 then return sdk.PreHookResult.SKIP_ORIGINAL end
 end, function(retval) return retval end)
 
-local function thinEffectPlayer(item)
+local function thinEffectPlayer(item, spawnRatio)
   local quality = item:call("get_QualitySettings")
   if not quality then return end
 
-  quality:call("set_SpawnVolumeRatio", quality:call("get_SpawnVolumeRatio") * EFFECT_SPAWN_RATIO)
+  local qualityState = state.effectQualityState[quality]
+  if not qualityState then
+    local isReadable, baseRatio = pcall(quality.call, quality, "get_SpawnVolumeRatio")
+    if not isReadable or type(baseRatio) ~= "number" then return end
+    qualityState = { baseRatio = baseRatio, appliedRatio = nil }
+    state.effectQualityState[quality] = qualityState
+  end
+
+  local targetRatio = qualityState.baseRatio * spawnRatio
+  if qualityState.appliedRatio == targetRatio then return end
+
+  local isSet = pcall(quality.call, quality, "set_SpawnVolumeRatio", targetRatio)
+  if isSet then qualityState.appliedRatio = targetRatio end
 end
 
 local function thinEffects(effectContainer)
   if not effectContainer then return end
 
+  local isOilwellBasin = oilwell.isActive()
+  local spawnRatio = isOilwellBasin and oilwell.effectSpawnRatio or EFFECT_SPAWN_RATIO
   local isReadable, players = pcall(function() return effectContainer:call("getAllPlayers") end)
   if not isReadable or not players then return end
 
@@ -1770,7 +1897,7 @@ local function thinEffects(effectContainer)
   for itemIndex = 0, itemCount - 1 do
     local hasItem, item = pcall(function() return items:get_element(itemIndex) end)
     if hasItem and item then
-      pcall(thinEffectPlayer, item)
+      pcall(thinEffectPlayer, item, spawnRatio)
     end
   end
 end
@@ -1785,7 +1912,7 @@ pcall(sdk.hook, sdk.find_type_definition("via.effect.script.EPVStandard"):get_me
   end)
 
 re.on_script_reset(function()
-  pcall(restoreScene)
+  pcall(state.restoreScene)
   pcall(restoreLights)
   pcall(restoreUpscalingLevel)
 end)
@@ -1805,13 +1932,13 @@ if onSceneLoad then
     isQuestActive = false
     lastStageType = nil
     currentStageIndex = readCurrentStageIndex()
+    lightFrame = 0
+    oilwell.nextStageCheckSeconds = -1
   end)
 end
 
-local OVERLAY_FONT_FAMILIES = { "Noto Sans Medium", "Segoe UI" }
 local OVERLAY_TEXT_COLOR = 0xF2FFFFFF
 local OVERLAY_SHADOW_COLOR = 0xB3000000
-local OVERLAY_CHARACTER_WIDTH_RATIO = 0.55
 -- The game's HUD text carries a dark outline, which a single offset copy does not read as.
 local OVERLAY_SHADOW_OFFSETS_PIXELS = {
   { -1, -1 }, { 0, -1 }, { 1, -1 },
@@ -1842,7 +1969,7 @@ local function findOverlayFont(fontHeightPixels)
   local font = overlay.fonts[fontHeightPixels]
   if font then return font end
 
-  for _, fontFamily in ipairs(OVERLAY_FONT_FAMILIES) do
+  for _, fontFamily in ipairs({ "Noto Sans Medium", "Segoe UI" }) do
     local isFontLoaded, loadedFont = pcall(d2d.Font.new, fontFamily, fontHeightPixels, false, false)
     if isFontLoaded and loadedFont then
       overlay.fonts[fontHeightPixels] = loadedFont
@@ -1874,7 +2001,7 @@ local function drawRenderResolution()
 
   local isMeasured, textWidthPixels = pcall(function() return font:measure(text) end)
   if not isMeasured or not textWidthPixels then
-    textWidthPixels = (utf8.len(text) or #text) * layout.fontHeightPixels * OVERLAY_CHARACTER_WIDTH_RATIO
+    textWidthPixels = (utf8.len(text) or #text) * layout.fontHeightPixels * 0.55
   end
 
   local xPixels = math.floor(layout.rightEdgePixels - textWidthPixels)
@@ -1905,7 +2032,7 @@ local function drawSceneSettings()
   local hasChanged
   hasChanged, settings.ThinGrass = imgui.checkbox("Thin grass", settings.ThinGrass)
   if hasChanged then
-    restoreScene()
+    state.restoreScene()
     state.isScanNeeded = true
     state.lastRendererSeconds = 0
     saveSettings()
