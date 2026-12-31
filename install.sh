@@ -6,7 +6,7 @@ SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 PROJECT_ROOT="$(cd -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd -P)"
 STATE_DIRECTORY="${HOME}/.local/share/mhwilds-enhancement"
 GAME_DIRECTORY="${MHWILDS_DIR:-${HOME}/.steam/steam/steamapps/common/MonsterHunterWilds}"
-FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/helixsr-lite"
+FSR_DIRECTORY="${HOME}/.local/share/fsr-switch/cyboman"
 WINEDLL_OVERRIDES='WINEDLLOVERRIDES="amdxc64=n,b;dinput8=n,b;dxgi=n,b"'
 LAUNCH_OPTIONS=""
 
@@ -167,10 +167,10 @@ download_assets() {
     return
   fi
 
-  local reframework_url optiscaler_url helixsr_url d2d_url
+  local reframework_url optiscaler_url cyboman_url d2d_url
   reframework_url="$(find_release_asset_url praydog/REFramework-nightly REFramework.zip latest)"
   optiscaler_url="$(find_release_asset_url optiscaler/OptiScaler Optiscaler_0.9.5-final.20261116.7z v0.9.5)"
-  helixsr_url="$(find_release_asset_url lonewolf0622/HelixSR HelixSR-3.4.1.zip v3.4.1)"
+  cyboman_url="$(find_release_asset_url zgauthier2000/fsr4-shader-performance-overrides fsr4.1.2-igpu-cyboman-rdna2-2026-11-22.7z dll-2026-11-22)"
   d2d_url="$(find_release_asset_url cursey/reframework-d2d REFramework-D2D.zip latest)"
 
   download_file "$reframework_url" REFramework.zip
@@ -179,7 +179,7 @@ download_assets() {
     download_file "https://github.com/eugeniosegala/MAKO/releases/download/render-v5.5.0/MAKO-Renderer-v5.5.0-linux.tar.xz" MAKO-Renderer-v5.5.0-linux.tar.xz
   fi
   download_file "$optiscaler_url" OptiScaler.7z
-  download_file "$helixsr_url" HelixSR.zip
+  download_file "$cyboman_url" CybomanFSR.7z
 }
 
 remove_nexus_culler() {
@@ -226,19 +226,18 @@ install_optiscaler() {
   done
 }
 
-install_helixsr_lite() {
-  log "Installing HelixSR FSR 4.1.2 Lite upscaler"
-  rm -rf "$STATE_DIRECTORY/helixsr-lite"
-  mkdir -p "$STATE_DIRECTORY/helixsr-lite" "$FSR_DIRECTORY"
-  unzip -q -o "$CACHE_DIRECTORY/HelixSR.zip" -d "$STATE_DIRECTORY/helixsr-lite"
+install_cyboman_fsr() {
+  log "Installing cyboman FSR 4.1.2 Lite Lossy upscaler"
+  rm -rf "$STATE_DIRECTORY/cyboman"
+  mkdir -p "$STATE_DIRECTORY/cyboman" "$FSR_DIRECTORY"
+  7z x -y -o"$STATE_DIRECTORY/cyboman" "$CACHE_DIRECTORY/CybomanFSR.7z" >/dev/null
 
-  local upscaler_dll
-  upscaler_dll="$(find "$STATE_DIRECTORY/helixsr-lite" -path "*/HLX-FSR4/amd_fidelityfx_upscaler_dx12.dll" -print -quit)"
+  local lossy_dll="$STATE_DIRECTORY/cyboman/4.1.2l-lossy/amd_fidelityfx_upscaler_dx12.dll"
 
-  [ -f "$upscaler_dll" ] || die "HLX-FSR4 upscaler DLL missing from HelixSR archive"
+  [ -f "$lossy_dll" ] || die "4.1.2l-lossy upscaler DLL missing from cyboman archive"
 
   backup_if_present "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll"
-  cp -f "$upscaler_dll" "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll"
+  cp -f "$lossy_dll" "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll"
   for dll_name in amd_fidelityfx_dx12.dll amd_fidelityfx_framegeneration_dx12.dll; do
     if [ ! -e "$FSR_DIRECTORY/$dll_name" ] && [ -f "$GAME_DIRECTORY/$dll_name" ]; then
       cp -f "$GAME_DIRECTORY/$dll_name" "$FSR_DIRECTORY/$dll_name"
@@ -329,15 +328,15 @@ install_measured_config() {
   cp -f "$PROJECT_ROOT/config/SteamDeckEnhancement.json" "$DATA_DIRECTORY/SteamDeckEnhancement.json"
 }
 
-link_helixsr_lite_paths() {
+link_cyboman_paths() {
   if [ ! -f "$FSR_DIRECTORY/amd_fidelityfx_upscaler_dx12.dll" ]; then
-    log "HelixSR Lite files not found; OptiScaler will use its bundled FFX files"
+    log "cyboman FSR files not found; OptiScaler will use its bundled FFX files"
 
     return
   fi
 
   python3 "$PROJECT_ROOT/link-cyboman-paths.py" "$FSR_DIRECTORY" "$GAME_DIRECTORY/OptiScaler.ini"
-  log "Linked HelixSR FSR 4.1.2 Lite files"
+  log "Linked cyboman FSR 4.1.2 Lite Lossy files"
 }
 
 configure_frame_generation() {
@@ -453,7 +452,7 @@ main() {
   install_reframework
   install_reframework_d2d
   install_optiscaler
-  install_helixsr_lite
+  install_cyboman_fsr
   if [ "$FRAME_GENERATION_MODE" = mako ]; then
     install_mako
     write_mako_config
@@ -463,7 +462,7 @@ main() {
   install_fur_textures
   install_measured_config
   set_frame_generation_provider
-  link_helixsr_lite_paths
+  link_cyboman_paths
   report_frame_generation
   patch_launch_options
 

@@ -15,7 +15,7 @@ A REFramework Lua mod with installers for Monster Hunter Wilds on the Steam Deck
 curl -fsSL https://github.com/wyndhamharyata/mhwilds-steamdeck-enhancement/raw/refs/heads/main/install.sh | bash
 ```
 
-The script installs REFramework, REFramework D2D, OptiScaler, the HelixSR FSR 4.1.2 Lite upscaler, and MAKO FG, though it uses your existing Decky LSFG-VK when it already installed instead of MAKO.
+The script installs REFramework, REFramework D2D, OptiScaler, the cyboman FSR 4.1.2 Lite Lossy upscaler, and MAKO FG, though it uses your existing Decky LSFG-VK when it already installed instead of MAKO.
 
 4. Return to Game Mode.
 5. Launch the game.
@@ -158,7 +158,6 @@ These are applied once when an area loads. They are engine-wide settings, not pe
 | Post-processing | Sharpness 0.431, TAA manual with jitter, vignette off, film grain off, bloom off |
 | Fog | Start 30 m, density 0.65 |
 | Sky | Simplified clouds, fewer cloud steps while the camera turns |
-| Oilwell Basin (ST103 only) | Shadow resolution capped at 128 px, grass density 0.12, sampler bias 1.25, GI minimum LOD 4 with 16 m base distance, clouds at 16 steps, stronger foliage pass removal, effects at 0.35 spawn ratio, and prop culling scan disabled to keep structures intact |
 
 </details>
 
