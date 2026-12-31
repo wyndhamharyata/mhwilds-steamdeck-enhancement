@@ -221,6 +221,10 @@ local function findMonsterDitherMeshes()
   return meshes
 end
 
+local function readMeshAt(meshes, meshIndex)
+  return meshes:get_element(meshIndex)
+end
+
 local function updateMonsterDitherCatchUp()
   if monsterDitherCatchUp.isDone then return end
 
@@ -249,7 +253,7 @@ local function updateMonsterDitherCatchUp()
 
   local batchEndIndex = math.min(monsterDitherCatchUp.nextMeshIndex + 128, lastMeshIndex)
   for meshIndex = monsterDitherCatchUp.nextMeshIndex, batchEndIndex do
-    local isMeshReadable, mesh = pcall(function() return meshes:get_element(meshIndex) end)
+    local isMeshReadable, mesh = pcall(readMeshAt, meshes, meshIndex)
     if isMeshReadable then pcall(disableMonsterFurDither, mesh) end
   end
   monsterDitherCatchUp.nextMeshIndex = batchEndIndex + 1
@@ -1459,12 +1463,14 @@ local function scanPlayer()
   missionManager = missionManager or sdk.get_managed_singleton("app.MissionManager")
 end
 
+local function readPlayerPosition(target)
+  return target:call("get_Transform"):call("get_Position")
+end
+
 local function updatePlayerPosition()
   if not player then return end
 
-  local isReadable, position = pcall(function()
-    return player:call("get_Transform"):call("get_Position")
-  end)
+  local isReadable, position = pcall(readPlayerPosition, player)
   if isReadable and position then
     playerX, playerY, playerZ = position.x, position.y, position.z
   else
@@ -1543,6 +1549,10 @@ end
 
 local stageCheckedAtFrameCount = -1
 
+local function readCharacterPosition(character)
+  return character:call("get_GameObject"):call("get_Transform"):call("get_Position")
+end
+
 local function updateEnemyDistance(info)
   if enemyFrameCount - info.checkedAtFrameCount < 30 then return end
 
@@ -1554,9 +1564,7 @@ local function updateEnemyDistance(info)
   info.isQuestTarget = isTrackedQuestTarget
   if isTrackedQuestTarget then return end
 
-  local isReadable, position = pcall(function()
-    return info.character:call("get_GameObject"):call("get_Transform"):call("get_Position")
-  end)
+  local isReadable, position = pcall(readCharacterPosition, info.character)
   if not isReadable or not position or not playerX then return end
 
   info.distanceSquared = (position.x - playerX)^2 + (position.y - playerY)^2
@@ -1697,13 +1705,15 @@ sdk.hook(sdk.find_type_definition("app.EnemyCharacter"):get_method("update()"), 
   local canCullNearby = (known.isSmallMonster and not isProtectedSmallMonster)
     or (known.isWildlife and not isProtectedWildlifeEnemy)
   if isQuestActive and hasLargeQuestTarget and canCullNearby and isNearbyEnemy then
-    local isChecked, isTargetEnemy = pcall(isQuestTarget, enemy)
-    local canRemoveEnemy = not (isChecked and isTargetEnemy)
     local hasRecentRemoveRequest = known.removeRequestedAtFrame ~= nil
       and enemyFrameCount - known.removeRequestedAtFrame < 30
-    if canRemoveEnemy and not hasRecentRemoveRequest then
-      known.removeRequestedAtFrame = enemyFrameCount
-      pcall(function() enemyManager:requestRemove(known.context, 0, true) end)
+    if not hasRecentRemoveRequest then
+      local isChecked, isTargetEnemy = pcall(isQuestTarget, enemy)
+      local canRemoveEnemy = not (isChecked and isTargetEnemy)
+      if canRemoveEnemy then
+        known.removeRequestedAtFrame = enemyFrameCount
+        pcall(function() enemyManager:requestRemove(known.context, 0, true) end)
+      end
     end
   end
 

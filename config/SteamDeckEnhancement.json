@@ -20,5 +20,7 @@
     "sm13_",
     "Vine",
     "Liana"
-  ]
+  ],
+  "ShadowResolution": 250,
+  "LogCulledNames": false
 }
