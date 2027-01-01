@@ -1,5 +1,6 @@
 -- Switch 2 style runtime cuts: fur physics, fur shell density, ground tessellation and wetness.
 local LOG_PATH = "Switch2Cuts.txt"
+local LOG_MAX_BYTES = 4 * 1024 * 1024
 local SCAN_INTERVAL_FRAMES = 90
 local SHELL_COUNT_CAP = 0.25
 local MAX_LOGGED_COMPONENTS = 4
@@ -23,6 +24,8 @@ local FUR_FLOAT_TARGETS = {
 local frame = 0
 local loggedGroundCount = 0
 local loggedFurCount = 0
+local loggedMissingTargets = {}
+local loggedWriteFailures = {}
 local lastGroundCount = -1
 local lastFurCount = -1
 
@@ -30,8 +33,26 @@ local function logLine(text)
   local file = io.open(LOG_PATH, "a")
   if not file then return end
 
+  if file.seek then
+    local isSizeRead, size = pcall(function() return file:seek("end") end)
+    if isSizeRead and type(size) == "number" and size > LOG_MAX_BYTES then
+      file:close()
+      file = io.open(LOG_PATH, "w")
+      if not file then return end
+
+      file:write(os.date("%H:%M:%S ") .. "LOG_ROTATED\n")
+    end
+  end
+
   file:write(os.date("%H:%M:%S ") .. text .. "\n")
   file:close()
+end
+
+local function logOnce(seen, kind, name)
+  if seen[name] then return end
+
+  seen[name] = true
+  logLine(kind .. " " .. name)
 end
 
 local function readTarget(object, name)
@@ -41,13 +62,24 @@ local function readTarget(object, name)
   return nil
 end
 
+local function valuesMatch(current, target)
+  if type(current) == "number" and type(target) == "number" then
+    return math.abs(current - target) <= 0.00001
+  end
+
+  return current == target
+end
+
 local function writeTarget(object, name, value)
   pcall(function() object:call("set_" .. name, value) end)
-  if readTarget(object, name) == value then return true end
+  if valuesMatch(readTarget(object, name), value) then return true end
 
   pcall(function() object:set_field(name, value) end)
+  if valuesMatch(readTarget(object, name), value) then return true end
 
-  return readTarget(object, name) == value
+  logOnce(loggedWriteFailures, "WRITE_FAILED", name)
+
+  return false
 end
 
 local function applyTargets(object, booleanTargets, floatTargets)
@@ -56,7 +88,9 @@ local function applyTargets(object, booleanTargets, floatTargets)
   for _, entry in ipairs(booleanTargets) do
     local name, target = entry[1], entry[2]
     local current = readTarget(object, name)
-    if current ~= nil and current ~= target and writeTarget(object, name, target) then
+    if current == nil then
+      logOnce(loggedMissingTargets, "MISSING_TARGET", name)
+    elseif current ~= target and writeTarget(object, name, target) then
       changed[#changed + 1] = name .. ":" .. tostring(current) .. "->" .. tostring(target)
     end
   end
@@ -64,7 +98,9 @@ local function applyTargets(object, booleanTargets, floatTargets)
   for _, entry in ipairs(floatTargets) do
     local name, target = entry[1], entry[2]
     local current = readTarget(object, name)
-    if type(current) == "number" and current ~= target and writeTarget(object, name, target) then
+    if type(current) ~= "number" then
+      logOnce(loggedMissingTargets, "MISSING_TARGET", name)
+    elseif current ~= target and writeTarget(object, name, target) then
       changed[#changed + 1] = name .. ":" .. tostring(current) .. "->" .. tostring(target)
     end
   end
@@ -86,7 +122,9 @@ local function applyFur(fur)
   local changed = applyTargets(fur, {}, FUR_FLOAT_TARGETS)
 
   local shellScale = readTarget(fur, "ShellCountScale")
-  if type(shellScale) == "number" and shellScale > SHELL_COUNT_CAP and writeTarget(fur, "ShellCountScale", SHELL_COUNT_CAP) then
+  if type(shellScale) ~= "number" then
+    logOnce(loggedMissingTargets, "MISSING_TARGET", "ShellCountScale")
+  elseif shellScale > SHELL_COUNT_CAP and writeTarget(fur, "ShellCountScale", SHELL_COUNT_CAP) then
     changed[#changed + 1] = "ShellCountScale:" .. tostring(shellScale) .. "->" .. tostring(SHELL_COUNT_CAP)
   end
 

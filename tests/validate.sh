@@ -117,10 +117,11 @@ else
 fi
 
 if command -v lua >/dev/null 2>&1; then
-  (cd "$PROJECT_ROOT" && lua tests/test_mako_frame_generation.lua && lua tests/test_density_culling.lua && lua tests/test_overlay_layout.lua)
+  (cd "$PROJECT_ROOT" && lua tests/test_mako_frame_generation.lua && lua tests/test_density_culling.lua && lua tests/test_overlay_layout.lua && lua tests/test_switch2_cuts.lua)
 else
   echo "lua unavailable; skipped Lua module tests"
 fi
+bash "$PROJECT_ROOT/tests/test_install_layout.sh"
 python3 - "$PROJECT_ROOT" <<'PY'
 import pathlib, shutil, subprocess, sys, tempfile
 root = pathlib.Path(sys.argv[1])
