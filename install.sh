@@ -291,6 +291,20 @@ install_consolidated_mod() {
   cp -f "$PROJECT_ROOT/autorun/DensityCulling.lua" "$AUTORUN_DIRECTORY/DensityCulling.lua"
   cp -f "$PROJECT_ROOT/autorun/OverlayLayout.lua" "$AUTORUN_DIRECTORY/OverlayLayout.lua"
   cp -f "$PROJECT_ROOT/autorun/OilwellBasinLite.lua" "$AUTORUN_DIRECTORY/OilwellBasinLite.lua"
+  cp -f "$PROJECT_ROOT/autorun/Switch2Cuts.lua" "$AUTORUN_DIRECTORY/Switch2Cuts.lua"
+}
+
+install_native_overrides() {
+  log "Installing Switch 2 CPU preset overrides"
+  local relative_path destination
+  for relative_path in \
+    "GameDesign/Common/Option/OptionCPUPresetData.user.3" \
+    "System/SystemSetting/ThermalConductorManagerSetting.user.3"; do
+    destination="$GAME_DIRECTORY/natives/STM/$relative_path"
+    mkdir -p "$(dirname "$destination")"
+    backup_if_present "$destination"
+    cp -f "$PROJECT_ROOT/natives/STM/$relative_path" "$destination"
+  done
 }
 
 install_fur_textures() {
@@ -460,6 +474,7 @@ main() {
 
   install_consolidated_mod
   install_fur_textures
+  install_native_overrides
   install_measured_config
   set_frame_generation_provider
   link_cyboman_paths

@@ -42,6 +42,30 @@ assert 'settings.CullAmount > 0' in lua_source
 assert (project_root / 'autorun/DensityCulling.lua').exists()
 assert (project_root / 'autorun/OverlayLayout.lua').exists()
 assert (project_root / 'autorun/OilwellBasinLite.lua').exists()
+switch2_cuts_source = (project_root / 'autorun/Switch2Cuts.lua').read_text()
+assert 'ShellCountScale' in switch2_cuts_source
+assert 'GravityForce' in switch2_cuts_source
+assert 'DirectWindForce' in switch2_cuts_source
+assert 'EnableTessellation' in switch2_cuts_source
+assert 'Wetness' in switch2_cuts_source
+for native_relative_path in (
+    'natives/STM/GameDesign/Common/Option/OptionCPUPresetData.user.3',
+    'natives/STM/System/SystemSetting/ThermalConductorManagerSetting.user.3',
+):
+    assert (project_root / native_relative_path).exists(), native_relative_path
+    assert native_relative_path.split('/STM/')[1] in install_script
+    assert native_relative_path.split('/STM/')[1] in uninstall_script
+    assert native_relative_path.split('/STM/')[1].replace('/', '\\') in install_ps1
+    assert native_relative_path.split('/STM/')[1].replace('/', '\\') in uninstall_ps1
+assert 'Switch2Cuts.lua' in install_script
+assert 'Switch2Cuts.lua' in uninstall_script
+assert 'Switch2Cuts.lua' in install_ps1
+assert 'Switch2Cuts.lua' in uninstall_ps1
+assert 'Switch2Cuts.txt' in uninstall_script
+assert 'Switch2Cuts.txt' in uninstall_ps1
+config_ini_text = (project_root / 'config/config.ini').read_text()
+assert 'HandlerFrame=0' in config_ini_text
+assert 'MonsterFrame=0' in config_ini_text
 assert 'settings.CullEnabled' in lua_source
 assert 'Cull repeated props' in lua_source
 assert 'settings.CullExempt' in lua_source

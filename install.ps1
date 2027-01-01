@@ -248,10 +248,24 @@ function Install-ModFiles {
     "DensityCulling.lua",
     "MakoFrameGeneration.lua",
     "OverlayLayout.lua",
-    "OilwellBasinLite.lua"
+    "OilwellBasinLite.lua",
+    "Switch2Cuts.lua"
   )) {
     $sourcePath = Join-Path $ProjectRoot ("autorun\" + $scriptName)
     Copy-Item -LiteralPath $sourcePath -Destination (Join-Path $autorunDirectory $scriptName) -Force
+  }
+
+  Write-Log "Installing Switch 2 CPU preset overrides"
+  foreach ($relativePath in @(
+    "STM\GameDesign\Common\Option\OptionCPUPresetData.user.3",
+    "STM\System\SystemSetting\ThermalConductorManagerSetting.user.3"
+  )) {
+    $sourcePath = Join-Path $ProjectRoot ("natives\" + $relativePath)
+    $destinationPath = Join-Path (Join-Path $GameDirectory "natives") $relativePath
+    $destinationDirectory = Split-Path -Parent $destinationPath
+    New-Item -ItemType Directory -Force -Path $destinationDirectory | Out-Null
+    Backup-GameFile -Path $destinationPath -BackupDirectory $BackupDirectory
+    Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Force
   }
 
   $settingsTemplatePath = Join-Path $ProjectRoot "config\SteamDeckEnhancement.json"

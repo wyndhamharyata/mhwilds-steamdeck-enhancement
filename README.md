@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-We
 
 The script installs REFramework, REFramework D2D, OptiScaler, the matching cyboman FSR 4.1.2 Lite Lossy upscaler on supporting AMD cards, the mod scripts, and the fur texture pak. It detects the GPU, sets `Dxgi = false` and `Fsr4Preset = 4` in `OptiScaler.ini`, and sets `FrameGenerationProvider` to `none`. MAKO and LSFG-VK are Linux-only, so frame generation is left to the OptiScaler overlay or external tools such as Lossless Scaling.
 
-4. Launch the game. On Nvidia set the in-game Upscaling option to DLSS; on AMD and Intel set it to FSR 3.1.
+4. Launch the game. On Nvidia set the in-game Upscaling option to DLSS; on AMD and Intel set it to FSR 3.1. Re-apply the CPU preset in the graphics options so the Switch 2 CPU values load.
 
 If the game is not in the default Steam library, pass the path like this:
 
@@ -73,6 +73,7 @@ Add `-DryRun` to see what would be removed. Backups are kept in `%LOCALAPPDATA%\
 | Scenery culling | On | 
 | Endemic life | kept by default. Can be reduced in game |
 | Fur and hair | Thicker hair and fur card alpha on Arkveld, Uth Duna, Doshaguma, Blangonga and Congalala |
+| Switch 2 reductions | Fur physics off with thinner fur shells, ground tessellation and wetness off, CPU preset matched to Switch 2 |
 | Fog and sky | Simplified View |
 
 ## Controls
@@ -184,6 +185,18 @@ When an area loads, the mod goes through the scene and thins out things that are
 - Particle effects are thinned by multiplying the spawn volume ratio by 0.465.
 - Monster fur and hair materials turn off temporal dithering when they awake, so strand tips do not stipple at low resolution.
 - A pak mod replaces the fur and hair card ATOS textures for Arkveld, Uth Duna, Doshaguma, Blangonga and Congalala with a slightly dilated alpha mask, for thicker strands at low render resolution.
+
+</details>
+
+<details>
+<summary>Switch 2 reductions</summary>
+
+Two `.user.3` resources load through REFramework Loose File Loader. Turn Loose File Loader on in the REFramework menu if it is off.
+
+- CPU preset: `OptionCPUPresetData.user.3` gives all five CPU preset tiers the Switch 2 values for animation quality, facial animation, effect count, water wetness, monster frame timing, handler frame timing and creature display count.
+- Thermal conductor: `ThermalConductorManagerSetting.user.3` uses the Switch 2 grid of 15 x 4 x 15 voxels instead of 64 x 16 x 64, with lower per-frame counts.
+- `Switch2Cuts.lua` scans every 90 frames and turns off ground tessellation, displacement and wetness, zeroes fur gravity and wind forces, and caps the fur shell count scale at 0.25.
+- Active fur forces reset between scans, so the scan writes them again.
 
 </details>
 
