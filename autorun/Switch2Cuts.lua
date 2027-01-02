@@ -1,7 +1,7 @@
 -- Switch 2 style runtime cuts: fur physics, fur shell density, ground tessellation and wetness.
 local LOG_PATH = "Switch2Cuts.txt"
 local LOG_MAX_BYTES = 4 * 1024 * 1024
-local SCAN_INTERVAL_FRAMES = 90
+local FALLBACK_SCAN_INTERVAL_FRAMES = 90
 local SHELL_COUNT_CAP = 0.25
 local MAX_LOGGED_COMPONENTS = 4
 
@@ -28,6 +28,8 @@ local loggedMissingTargets = {}
 local loggedWriteFailures = {}
 local lastGroundCount = -1
 local lastFurCount = -1
+local isApplyingFurValue = false
+local isScanPending = true
 
 local function logLine(text)
   local file = io.open(LOG_PATH, "a")
@@ -180,13 +182,49 @@ local function applyComponentList(scene, typeName, applyToComponent)
   return componentCount, changedCount
 end
 
--- shortcut: active fur forces reset between scans, lower the interval if fur motion needs a tighter cut.
-logLine("START interval=" .. tostring(SCAN_INTERVAL_FRAMES) .. " shellCap=" .. tostring(SHELL_COUNT_CAP))
+local function installFurValueHook(setterName, getterName, targetValue, isCap)
+  local furType = sdk.find_type_definition("via.render.ShellFurMesh")
+  local setter = furType and furType:get_method(setterName)
+  if not setter then return false end
 
-re.on_frame(function()
-  frame = frame + 1
-  if frame % SCAN_INTERVAL_FRAMES ~= 0 then return end
+  local pendingComponent = nil
 
+  local didHook = pcall(sdk.hook, setter, function(args)
+    if isApplyingFurValue then return end
+
+    local isComponentReadable, component = pcall(sdk.to_managed_object, args[2])
+    if isComponentReadable and component then pendingComponent = component end
+
+    return
+  end, function(retval)
+    if isApplyingFurValue or not pendingComponent then return retval end
+
+    local component = pendingComponent
+    pendingComponent = nil
+
+    local currentValue = readTarget(component, getterName)
+    if type(currentValue) ~= "number" then return retval end
+
+    local exceedsCap = isCap and currentValue > targetValue
+    local differsFromTarget = not isCap and not valuesMatch(currentValue, targetValue)
+    if not exceedsCap and not differsFromTarget then return retval end
+
+    isApplyingFurValue = true
+    pcall(function() component:call(setterName, targetValue) end)
+    isApplyingFurValue = false
+
+    return retval
+  end)
+
+  return didHook
+end
+
+local isGravityForceHooked = installFurValueHook("set_GravityForce", "GravityForce", 0.0, false)
+local isDirectWindForceHooked = installFurValueHook("set_DirectWindForce", "DirectWindForce", 0.0, false)
+local isShellCountHooked = installFurValueHook("set_ShellCountScale", "ShellCountScale", SHELL_COUNT_CAP, true)
+local hasFurHooks = isGravityForceHooked and isDirectWindForceHooked and isShellCountHooked
+
+local function scanSceneOnce()
   local scene = readCurrentScene()
   if not scene then return end
 
@@ -205,4 +243,31 @@ re.on_frame(function()
       .. " furChanged=" .. tostring(changedFurCount)
     )
   end
+end
+
+local cameraManagerType = sdk.find_type_definition("app.CameraManager")
+local onSceneLoad = cameraManagerType and cameraManagerType:get_method("onSceneLoadFadeIn")
+if onSceneLoad then
+  pcall(sdk.hook, onSceneLoad, function()
+    isScanPending = true
+  end)
+end
+
+-- shortcut: periodic scan remains only when a fur setter hook fails to install, remove when hook coverage is proven live.
+logLine("START hooks=" .. tostring(hasFurHooks) .. " shellCap=" .. tostring(SHELL_COUNT_CAP))
+
+re.on_frame(function()
+  if isScanPending then
+    isScanPending = false
+    scanSceneOnce()
+
+    return
+  end
+
+  if hasFurHooks then return end
+
+  frame = frame + 1
+  if frame % FALLBACK_SCAN_INTERVAL_FRAMES ~= 0 then return end
+
+  scanSceneOnce()
 end)

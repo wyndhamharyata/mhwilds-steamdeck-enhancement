@@ -64,6 +64,26 @@ local fakeScene = {
 }
 local frameCallback = nil
 
+local hooks = {}
+local methodsByName = {}
+local sceneLoadMethod = { name = "onSceneLoadFadeIn" }
+
+local furTypeStub = {
+  get_method = function(_, methodName)
+    local method = { name = methodName }
+    methodsByName[methodName] = method
+
+    return method
+  end,
+}
+local cameraTypeStub = {
+  get_method = function(_, methodName)
+    assert(methodName == "onSceneLoadFadeIn", methodName)
+
+    return sceneLoadMethod
+  end,
+}
+
 sdk = {
   get_native_singleton = function(name)
     assert(name == "via.SceneManager", name)
@@ -71,9 +91,19 @@ sdk = {
     return {}
   end,
   find_type_definition = function(name)
-    assert(name == "via.SceneManager", name)
+    if name == "via.SceneManager" then return {} end
+    if name == "via.render.ShellFurMesh" then return furTypeStub end
+    if name == "app.CameraManager" then return cameraTypeStub end
 
-    return {}
+    error("unknown type: " .. tostring(name))
+  end,
+  hook = function(method, preHook, postHook)
+    hooks[method] = { pre = preHook, post = postHook }
+
+    return true
+  end,
+  to_managed_object = function(value)
+    return value
   end,
   call_native_func = function(_, _, methodName)
     assert(methodName == "get_CurrentScene()", methodName)
@@ -122,8 +152,7 @@ local thinFur = makeComponent({
 componentsByType["via.landscape.Ground"] = { ground }
 componentsByType["via.render.ShellFurMesh"] = { fur, fallbackFur, thinFur }
 
-for _ = 1, 89 do frameCallback() end
-assert(ground.values.EnableTessellation == true, "scan must not run before the interval")
+assert(ground.values.EnableTessellation == true, "scan must not run before the first frame")
 
 frameCallback()
 
@@ -149,12 +178,27 @@ assert(logText:find("MISSING_TARGET DirectWindForce", 1, true), "missing getter 
 assert(logText:find("SCAN grounds=1 groundChanged=1 furs=3 furChanged=3", 1, true), "scan summary must be logged")
 
 fur.values.GravityForce = 0.8
+fur.values.DirectWindForce = 0.7
 fur.values.ShellCountScale = 0.5
 for _ = 1, 89 do frameCallback() end
-assert(fur.values.GravityForce == 0.8, "reset values must stay until the next scan")
-frameCallback()
-assert(fur.values.GravityForce == 0, "reset fur forces must re-apply at the next scan")
-assert(fur.values.ShellCountScale == 0.25, "reset shell count must re-apply at the next scan")
+assert(fur.values.GravityForce == 0.8, "reset values must stay until the setter runs again")
+
+local function fireFurSetter(setterName, component)
+  local hook = hooks[methodsByName[setterName]]
+  assert(hook, "hook must install for " .. setterName)
+  hook.pre({ [2] = component })
+  hook.post(0)
+end
+
+fireFurSetter("set_GravityForce", fur)
+fireFurSetter("set_DirectWindForce", fur)
+fireFurSetter("set_ShellCountScale", fur)
+assert(fur.values.GravityForce == 0, "setter hook must re-apply gravity force")
+assert(fur.values.DirectWindForce == 0, "setter hook must re-apply direct wind force")
+assert(fur.values.ShellCountScale == 0.25, "setter hook must re-apply the shell cap")
+
+fireFurSetter("set_ShellCountScale", thinFur)
+assert(thinFur.values.ShellCountScale == 0.2, "setter hook must not raise shell count below the cap")
 
 local failingFur = makeComponent({
   GravityForce = 1.0,
@@ -162,13 +206,15 @@ local failingFur = makeComponent({
   ShellCountScale = 0.1,
 }, { failingSetters = { GravityForce = true }, failingSetFields = { GravityForce = true } })
 componentsByType["via.render.ShellFurMesh"] = { failingFur }
-for _ = 1, 90 do frameCallback() end
+hooks[sceneLoadMethod].pre()
+frameCallback()
 assert(failingFur.values.GravityForce == 1.0, "failed writes must leave the value unchanged")
 assert(failingFur.values.DirectWindForce == 0)
 assert(table.concat(logLines):find("WRITE_FAILED GravityForce", 1, true), "failed write must be logged once")
 
 fakeScene = nil
-for _ = 1, 90 do frameCallback() end
+hooks[sceneLoadMethod].pre()
+frameCallback()
 fakeScene = {
   call = function(_, methodName, typeName)
     assert(methodName == "findComponents(System.Type)", methodName)
@@ -180,7 +226,8 @@ fakeScene = {
 knownTypes["via.render.ShellFurMesh"] = nil
 componentsByType["via.landscape.Ground"] = {}
 componentsByType["via.render.ShellFurMesh"] = {}
-for _ = 1, 90 do frameCallback() end
+hooks[sceneLoadMethod].pre()
+frameCallback()
 assert(#logLines > 1, "script must keep logging after a missing scene or type")
 
 io.open = originalOpen
