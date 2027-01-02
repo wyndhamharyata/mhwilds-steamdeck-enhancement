@@ -279,7 +279,7 @@ EOF
 
 install_consolidated_mod() {
   log "Installing consolidated REFramework mod"
-  for retired_script in TurnTrim.lua GrassTrim.lua FarThrottle.lua LightTrim.lua ReduceZako.lua; do
+  for retired_script in TurnTrim.lua GrassTrim.lua FarThrottle.lua LightTrim.lua ReduceZako.lua OilwellBasinLite.lua; do
     if [ -e "$AUTORUN_DIRECTORY/$retired_script" ]; then
       mv -f "$AUTORUN_DIRECTORY/$retired_script" "$BACKUP_DIRECTORY/$retired_script"
       log "Retired merged script: $retired_script"
@@ -290,7 +290,14 @@ install_consolidated_mod() {
   cp -f "$PROJECT_ROOT/autorun/MakoFrameGeneration.lua" "$AUTORUN_DIRECTORY/MakoFrameGeneration.lua"
   cp -f "$PROJECT_ROOT/autorun/DensityCulling.lua" "$AUTORUN_DIRECTORY/DensityCulling.lua"
   cp -f "$PROJECT_ROOT/autorun/OverlayLayout.lua" "$AUTORUN_DIRECTORY/OverlayLayout.lua"
-  cp -f "$PROJECT_ROOT/autorun/OilwellBasinLite.lua" "$AUTORUN_DIRECTORY/OilwellBasinLite.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckResolution.lua" "$AUTORUN_DIRECTORY/DeckResolution.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckRender.lua" "$AUTORUN_DIRECTORY/DeckRender.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckCulling.lua" "$AUTORUN_DIRECTORY/DeckCulling.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckLights.lua" "$AUTORUN_DIRECTORY/DeckLights.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckEnemies.lua" "$AUTORUN_DIRECTORY/DeckEnemies.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckDither.lua" "$AUTORUN_DIRECTORY/DeckDither.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckOverlay.lua" "$AUTORUN_DIRECTORY/DeckOverlay.lua"
+  cp -f "$PROJECT_ROOT/autorun/DeckDecals.lua" "$AUTORUN_DIRECTORY/DeckDecals.lua"
   cp -f "$PROJECT_ROOT/autorun/Switch2Cuts.lua" "$AUTORUN_DIRECTORY/Switch2Cuts.lua"
 }
 

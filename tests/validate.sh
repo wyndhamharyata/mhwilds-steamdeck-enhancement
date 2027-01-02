@@ -37,11 +37,13 @@ assert 'mako-launch' not in install_ps1
 uninstall_ps1 = (project_root / 'uninstall.ps1').read_text()
 assert 'OverlayLayout.lua' in uninstall_ps1
 lua_source = (project_root / 'autorun/SteamDeckEnhancement.lua').read_text()
+for module_path in sorted((project_root / 'autorun').glob('Deck*.lua')):
+    lua_source += module_path.read_text()
 assert 'settings.CullAmount' in lua_source
 assert 'settings.CullAmount > 0' in lua_source
 assert (project_root / 'autorun/DensityCulling.lua').exists()
 assert (project_root / 'autorun/OverlayLayout.lua').exists()
-assert (project_root / 'autorun/OilwellBasinLite.lua').exists()
+assert (project_root / 'autorun/DeckDecals.lua').exists()
 switch2_cuts_source = (project_root / 'autorun/Switch2Cuts.lua').read_text()
 assert 'ShellCountScale' in switch2_cuts_source
 assert 'GravityForce' in switch2_cuts_source
@@ -83,7 +85,7 @@ assert 'fogDensityRatioRatio' not in lua_source
 assert 'lastCameraPositionPosition' not in lua_source
 assert 'commandedLevelLevel' not in lua_source
 assert 'set_CloudRaymarchNum", cloudSteps' not in lua_source
-assert 'state.cloudRaymarchStepCount' in lua_source
+assert 'atmosphere.cloudRaymarchStepCount' in lua_source
 fur_pak_path = project_root / 'config/FurAlpha.pak'
 assert fur_pak_path.exists() and fur_pak_path.read_bytes()[:4] == b'KPKA'
 assert 'zz-fur-alpha.pak' in install_script
@@ -117,7 +119,7 @@ else
 fi
 
 if command -v lua >/dev/null 2>&1; then
-  (cd "$PROJECT_ROOT" && lua tests/test_mako_frame_generation.lua && lua tests/test_density_culling.lua && lua tests/test_overlay_layout.lua && lua tests/test_switch2_cuts.lua)
+  (cd "$PROJECT_ROOT" && lua tests/test_mako_frame_generation.lua && lua tests/test_density_culling.lua && lua tests/test_overlay_layout.lua && lua tests/test_switch2_cuts.lua && lua tests/test_deck_modules.lua "$PROJECT_ROOT")
 else
   echo "lua unavailable; skipped Lua module tests"
 fi

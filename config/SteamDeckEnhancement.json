@@ -19,7 +19,9 @@
   "CullExempt": [
     "sm13_",
     "Vine",
-    "Liana"
+    "Liana",
+    "Ivy",
+    "Gm021_"
   ],
   "ShadowResolution": 250,
   "LogCulledNames": false

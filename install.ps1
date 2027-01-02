@@ -248,7 +248,14 @@ function Install-ModFiles {
     "DensityCulling.lua",
     "MakoFrameGeneration.lua",
     "OverlayLayout.lua",
-    "OilwellBasinLite.lua",
+    "DeckResolution.lua",
+    "DeckRender.lua",
+    "DeckCulling.lua",
+    "DeckLights.lua",
+    "DeckEnemies.lua",
+    "DeckDither.lua",
+    "DeckOverlay.lua",
+    "DeckDecals.lua",
     "Switch2Cuts.lua"
   )) {
     $sourcePath = Join-Path $ProjectRoot ("autorun\" + $scriptName)
